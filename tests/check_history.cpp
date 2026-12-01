@@ -19,7 +19,7 @@ static int responseStatus = 200;
 static std::string responseBody;
 static int fetchCount=0;
 unsigned long millis(){return 100;}
-struct NetworkLock{~NetworkLock(){}};
+struct NetworkLock{explicit operator bool()const{return true;} ~NetworkLock(){}};
 struct WiFiClientSecure {};
 struct HTTPClient {
   void begin(const String&) {}

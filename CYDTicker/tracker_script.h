@@ -12,6 +12,75 @@ if(config.storageWritable===false)el('manualGlobalStatus').textContent='Storage 
 else if(config.storageRecovered)el('manualGlobalStatus').textContent='A damaged storage snapshot was detected. The last valid backup was loaded; verify your latest transactions and account updates before saving again.';
 el('settingsOpen').onclick=function(){el('settingsDialog').showModal();};
 el('settingsClose').onclick=function(){el('settingsDialog').close();};
+(function livePrices(){
+  const status=el('liveStatus'),button=el('forceLiveRefresh');
+  const priceRows=new Map(Array.from(el('livePrices').querySelectorAll('tr[data-symbol]'),row=>[row.dataset.symbol,row]));
+  const holdingRows=new Map(Array.from(el('holdingRows').rows,row=>[row.dataset.symbol,row]));
+  let timer,active,leaving=false,failures=0,forcing=false;
+  const number=value=>Number.isFinite(value)?value.toFixed(2):'—';
+  function signed(cell,value,suffix=''){
+    cell.classList.toggle('pl-pos',Number.isFinite(value)&&value>=0);
+    cell.classList.toggle('pl-neg',Number.isFinite(value)&&value<0);
+    cell.style.color='';
+    cell.textContent=(Number.isFinite(value)&&value>=0?'+':'')+number(value)+(Number.isFinite(value)?suffix:'');
+  }
+  function schedule(delay){
+    clearTimeout(timer);
+    if(!leaving&&!document.hidden)timer=setTimeout(refresh,delay);
+  }
+  async function refresh(){
+    if(active||leaving||document.hidden)return;
+    const controller=new AbortController();active=controller;
+    let delay=5000;
+    try{
+      const {response,data}=await requestJson('/api/live-prices',{signal:controller.signal});
+      if(!response.ok||!Array.isArray(data.rows))throw new Error('Prices unavailable');
+      if(data.range!==config.range||Number(data.revision)!==Number(config.revision)){
+        status.textContent='Saved data changed. Reload the tracker to see the latest totals.';
+        delay=30000;return;
+      }
+      for(const quote of data.rows){
+        const row=priceRows.get(quote.symbol),holding=holdingRows.get(quote.symbol);
+        if(row){
+          row.cells[1].textContent=(quote.currency||'')+number(quote.price)+(quote.cached?' (cached)':'');
+          signed(row.cells[2],quote.pct,'%');
+          if(Number.isFinite(quote.pct)&&quote.pct!==0)row.cells[2].prepend(quote.pct>0?'▲ ':'▼ ');
+          row.cells[3].textContent=number(quote.value);signed(row.cells[4],quote.periodPL);
+        }
+        if(holding)signed(holding.cells[3],quote.holdingPL);
+      }
+      if(el('liveTotals')){
+        el('liveTotals').hidden=!data.missing&&data.totalValue<=0;
+        el('liveMissing').hidden=!data.missing||data.refreshing;
+        el('liveTotalValue').textContent=number(data.missing?null:data.totalValue);
+        signed(el('livePeriodPL'),data.missing?null:data.periodPL);
+      }
+      el('holdingTotals').hidden=!data.haveHoldingPL;
+      signed(el('holdingTotalPL'),data.missing?null:data.holdingPL,' PLN');
+      status.textContent=data.refreshing?'Updating quotes…':data.incomplete?'Some quotes or exchange rates are unavailable. The tracker will check again.':'';
+      failures=0;delay=data.refreshing?2000:15000;
+    }catch(error){
+      if(!controller.signal.aborted){
+        status.textContent='Could not refresh prices. Retrying…';
+        delay=Math.min(30000,2000*Math.pow(2,++failures));
+      }
+    }finally{active=null;schedule(controller.signal.aborted?0:delay);}
+  }
+  function resume(){leaving=false;schedule(0);}
+  function pause(){clearTimeout(timer);if(active)active.abort();}
+  window.addEventListener('pagehide',function(){leaving=true;pause();});
+  window.addEventListener('pageshow',resume);
+  document.addEventListener('visibilitychange',function(){if(document.hidden)pause();else resume();});
+  button.onclick=async function(event){
+    if(event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
+    event.preventDefault();if(forcing)return;forcing=true;
+    status.textContent='Requesting a quote refresh…';
+    try{const result=await requestJson('/refresh?format=json');if(!result.response.ok)throw new Error();schedule(0);}
+    catch(error){status.textContent='Could not start a refresh. Try again.';}
+    finally{forcing=false;}
+  };
+  schedule(0);
+})();
 function renderTickers(){
   el('tl').replaceChildren();
   T.forEach(function(t,i){

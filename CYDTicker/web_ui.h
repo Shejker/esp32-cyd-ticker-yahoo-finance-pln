@@ -47,6 +47,7 @@ void sendRootHtml(WebServer& server, const TrackerPage& page) {
   const int refreshSec = page.refreshSec, brightness = page.brightness, minRefresh = page.minRefresh, defaultRefresh = 60;
   const bool nightMode = page.nightMode;
   const int nightFrom = page.nightFrom, nightTo = page.nightTo;
+  server.sendHeader("Cache-Control", "no-cache");
   server.setContentLength(CONTENT_LENGTH_UNKNOWN);
   server.send(200, "text/html; charset=utf-8", "");
 
@@ -67,6 +68,7 @@ void sendRootHtml(WebServer& server, const TrackerPage& page) {
   h += ".card{background:" + String(card) + ";border:1px solid " + bord + ";border-radius:10px;padding:16px;margin-bottom:14px}";
   h += "label{display:block;font-size:11px;color:" + String(muted) + ";margin:10px 0 3px}";
   h += ".inp{width:100%;padding:7px 9px;background:" + String(inp) + ";border:1px solid " + ibord + ";color:" + text + ";border-radius:6px;font-family:inherit;font-size:12px;text-align:left;outline:none}.inp:focus{border-color:#0af}";
+  h += "select.inp{appearance:none;padding-right:28px;background-image:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m3 6 5 5 5-5' fill='none' stroke='%237c8394' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E\");background-position:right 9px center;background-size:14px;background-repeat:no-repeat}#manualLedger table,#livePrices table{white-space:nowrap}#manualLedger td{padding:7px 4px}#liveStatus:empty{display:none}";
   h += "input[type=checkbox]{width:16px;height:16px;accent-color:#0080ff}";
   h += ".hint{font-size:10px;color:" + String(hint) + ";margin-top:4px;line-height:1.5}.hint2{font-size:9px;color:" + String(hint) + ";opacity:.8}";
   h += ".backup-note{margin-top:8px}.backup-link{display:inline;font:inherit;line-height:inherit;vertical-align:baseline;white-space:nowrap}.backup-link:hover{text-decoration:underline}.backup-link:focus-visible{outline:1px solid #0af;outline-offset:3px}";
@@ -97,10 +99,11 @@ void sendRootHtml(WebServer& server, const TrackerPage& page) {
   h += "#manualAccounts th,#manualAccounts td{padding:8px 6px;vertical-align:top;line-height:1.4}#manualAccounts th:first-child,#manualAccounts td:first-child{padding-left:0}#manualAccounts th:last-child,#manualAccounts td:last-child{padding-right:0}#manualAccounts th:nth-child(n+2),#manualAccounts td:nth-child(n+2){font-variant-numeric:tabular-nums}.account-name{display:block}.account-kind{white-space:nowrap}";
   h += "@media(max-width:600px){#manualAccounts table,#manualAccounts tbody{display:block}#manualAccounts thead{display:none}#manualAccounts .manual-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-bottom:1px solid " + String(bord) + ";padding-bottom:8px;margin-bottom:8px}#manualAccounts td{display:block;border:0;padding:5px 2px}#manualAccounts td:first-child{grid-column:1/-1}#manualAccounts td:nth-child(2)::before{content:'Balance'}#manualAccounts td:nth-child(3)::before{content:'Net contributions'}#manualAccounts td:nth-child(4)::before{content:'Profit / loss'}#manualAccounts td:nth-child(n+2):nth-child(-n+4)::before{display:block;font-size:9px;opacity:.6;margin-bottom:3px}}";
   h += "@media(max-width:600px){#manualAccounts td{padding:5px 0}}";
+  h += "#manualDialog.show-ledger{max-width:660px}@media(max-width:600px){#manualLedger table,#manualLedger tbody{display:block}#manualLedger thead{display:none}#manualLedger tr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-bottom:1px solid " + String(bord) + ";padding:7px 0}#manualLedger td{display:block;border:0;padding:4px 2px;white-space:normal}#manualLedger td:first-child{grid-row:1;grid-column:1}#manualLedger td:nth-child(2){grid-row:2;grid-column:1/-1;font-weight:bold}#manualLedger td:nth-child(n+3):nth-child(-n+5){grid-row:3}#manualLedger td:last-child{grid-row:1;grid-column:3;justify-self:end;padding:0}#manualLedger td:nth-child(3)::before{content:'Cash Flow'}#manualLedger td:nth-child(4)::before{content:'P&L Change'}#manualLedger td:nth-child(5)::before{content:'Balance'}#manualLedger td:nth-child(n+3):nth-child(-n+5)::before{display:block;font-size:9px;opacity:.7;margin-bottom:3px}}";
   h += "</style></head><body>";
   server.sendContent(h);
 
-  h = F("<h1>ESP32 &middot; CYD</h1><h2>Portfolio Tracker</h2><nav class='page-tabs' aria-label='Pages'><a href='/' aria-current='page'>Tracker</a><a href='/portfolio'>Charts</a><button type='button' class='settings-button' id='settingsOpen' aria-label='Settings' title='Settings'>&#9881;&#65038;</button></nav><div class='card'><h3>Live Prices</h3><div class='tbl-wrap'>");
+  h = F("<h1>ESP32 &middot; CYD</h1><h2>Portfolio Tracker</h2><nav class='page-tabs' aria-label='Pages'><a href='/' aria-current='page'>Tracker</a><a href='/portfolio'>Charts</a><button type='button' class='settings-button' id='settingsOpen' aria-label='Settings' title='Settings'>&#9881;&#65038;</button></nav><div class='card' id='livePrices'><h3>Live Prices</h3><div class='tbl-wrap'>");
   h += F("<table><thead><tr><th>Symbol</th><th>Price (PLN)</th><th>Change (");
   h += rangeLabel;
   h += F(")</th><th>Value (PLN)</th><th>P&amp;L (");
@@ -110,23 +113,23 @@ void sendRootHtml(WebServer& server, const TrackerPage& page) {
   h += F("</tbody></table></div>");
   server.sendContent(h);
 
-  if (portfolio && totalVal > 0) {
-    h = F("<div class='meta'>Portfolio (PLN): <strong>");
+  if (portfolio) {
+    h = String("<div class='meta' id='liveTotals'") + (totalVal <= 0 && !anyMissing ? " hidden" : "") + " >Portfolio (PLN): <strong id='liveTotalValue'>";
     h += anyMissing ? String("&mdash;") : String(totalVal, 2);
     h += F("</strong> &nbsp; P&amp;L (");
     h += rangeLabel;
-    h += F("): <span class='");
+    h += F("): <span id='livePeriodPL' class='");
     h += (totalPL >= 0 ? "pl-pos" : "pl-neg");
     h += F("'>");
-    h += (totalPL >= 0 ? "+" : "");
+    h += (!anyMissing && totalPL >= 0 ? "+" : "");
     h += anyMissing ? String("&mdash;") : String(totalPL, 2);
     h += F("</span>");
-    if (anyMissing) h += F("<br><span style='color:#e6a23c'>* Some holdings have no quote or PLN exchange rate; totals are unavailable.</span>");
+    h += "<div id='liveMissing' style='color:#e6a23c'" + String(anyMissing ? "" : " hidden") + ">Some holdings are missing a quote or PLN exchange rate.</div>";
     h += F("<br><span class='hint2'>Paper gain/loss from price movement over the selected period. For your real cost-basis P&amp;L (what you actually paid), see Holdings &amp; Alerts below.</span></div>");
     server.sendContent(h);
   }
 
-  h = F("<div class='meta'><a href='/refresh'>Force Refresh</a> &nbsp;|&nbsp; <a href='/api/quotes' target='_blank'>JSON API</a></div></div><form id='cfgform' method='POST' action='/save'><input type='hidden' name='confirmremove' id='confirmRemove' value='0'><div class='card'><h3>Tickers</h3><label>Up to 8 symbols &mdash; all converted and displayed in PLN</label><div id='tl'></div><button type='button' class='addbtn' id='tickerAdd' onclick='addT()'>+ Add Ticker</button><input type='hidden' name='tickers' id='th'></div>");
+  h = F("<p id='liveStatus' class='meta' role='status'></p><div class='meta'><a id='forceLiveRefresh' href='/refresh'>Force Refresh</a> &nbsp;|&nbsp; <a href='/api/quotes' target='_blank'>JSON API</a></div></div><form id='cfgform' method='POST' action='/save'><input type='hidden' name='confirmremove' id='confirmRemove' value='0'><div class='card'><h3>Tickers</h3><label>Up to 8 symbols &mdash; all converted and displayed in PLN</label><div id='tl'></div><button type='button' class='addbtn' id='tickerAdd' onclick='addT()'>+ Add Ticker</button><input type='hidden' name='tickers' id='th'></div>");
   h += F("<div class='card'><h3>Chart Period</h3><label>Period for % change, sparkline, and the Live Prices P&amp;L column (real cost-basis P&amp;L in Holdings &amp; Alerts is unaffected)</label><div class='rg' id='rg'></div><input type='hidden' name='range' id='ri' value='");
   h += chartRange;
   h += F("'><div class='hint'>Save &amp; Apply to reload data.</div></div>");
@@ -177,19 +180,19 @@ void sendRootHtml(WebServer& server, const TrackerPage& page) {
   h += F("<div class='hint'>Positive qty = buy, negative = sell. Pick any date, including past purchases you still need to backfill. Your real cost-basis P&amp;L (average-cost method, from these prices) is shown in Holdings &amp; Alerts below, independent of the chart period. The Fetch button looks up that date's closing price and same-day exchange rate; double-check it against your broker statement before saving. Use + Add Another to enter several transactions before saving them together. Use &#9998; on a row to edit it (fills this form in edit mode) or &#10005; to delete it.</div><div class='hint backup-note'>Keep a copy of your saved transactions outside the device before reflashing or erasing it. <a class='backup-link' href='/api/transactions' download='transactions.json' aria-label='Download Transactions Backup'>Download Backup</a></div></div>");
   server.sendContent(h);
 
-  h = F("<div class='card' id='manualAccounts'><h3>Savings &amp; PPK</h3><div class='hint'>Select an account name to record deposits, interest or a valuation.</div><div class='tbl-wrap'><table><thead><tr><th>Name</th><th>Balance PLN</th><th>Net Contributions PLN</th><th>Profit / Loss PLN</th></tr></thead><tbody id='manualRows'>");
+  h = F("<div class='card' id='manualAccounts'><h3>Savings &amp; PPK</h3><div class='hint'>Select an account name to record an operation or view its history.</div><div class='tbl-wrap'><table><thead><tr><th>Name</th><th>Balance PLN</th><th>Net Contributions PLN</th><th>Profit / Loss PLN</th></tr></thead><tbody id='manualRows'>");
   h += page.manualRows;
   h += F("</tbody></table></div><a href='#add-savings' class='account-add' id='manualAdd'>+ Add Savings / PPK</a><p class='hint' id='manualGlobalStatus' role='status'></p><div class='hint backup-note'>Net contributions = deposits minus withdrawals. Profit/loss excludes employee, employer and government contributions. <a class='backup-link' href='/api/savings-ppk' download='savings-ppk.json' aria-label='Download Savings &amp; PPK Backup'>Download Backup</a></div></div>");
   server.sendContent(h);
   server.sendContent_P(SAVINGS_DIALOG);
 
-  h = F("<div class='card'><h3>Holdings &amp; Alerts</h3><div class='tbl-wrap'><table><thead><tr><th>Symbol</th><th>Qty (calc.)</th><th>Avg Cost (PLN)</th><th>P&amp;L (PLN)</th><th>Alert High</th><th>Alert Low</th></tr></thead><tbody>");
+  h = F("<div class='card'><h3>Holdings &amp; Alerts</h3><div class='tbl-wrap'><table><thead><tr><th>Symbol</th><th>Qty (calc.)</th><th>Avg Cost (PLN)</th><th>P&amp;L (PLN)</th><th>Alert High</th><th>Alert Low</th></tr></thead><tbody id='holdingRows'>");
   h += holdRows;
   h += F("</tbody></table></div>");
   server.sendContent(h);
 
-  if (anyRealPl) {
-    h = F("<div class='meta'>Total P&amp;L (all holdings): <span class='");
+  {
+    h = String("<div class='meta' id='holdingTotals'") + (anyRealPl ? "" : " hidden") + ">Total P&amp;L (all holdings): <span id='holdingTotalPL' class='";
     h += (totalRealPL >= 0 ? "pl-pos" : "pl-neg");
     h += F("'>");
     h += anyMissing ? String("&mdash;") : String(totalRealPL >= 0 ? "+" : "") + String(totalRealPL, 2);

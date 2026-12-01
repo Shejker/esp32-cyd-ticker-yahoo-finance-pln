@@ -103,8 +103,17 @@ struct ManualAsset {
 
 String manualVersion(const ManualAsset& asset) {
   time_t last = asset.historyCount ? asset.history[asset.historyCount - 1].ts : 0;
+  uint32_t fingerprint = 2166136261u;
+  for (int i = 0; i < asset.historyCount; ++i) {
+    const auto& row = asset.history[i];
+    for (uint64_t field : {uint64_t(row.ts), uint64_t(row.valuePLN.cents), uint64_t(row.gainPLN.cents), uint64_t(row.kind)}) {
+      fingerprint = (fingerprint ^ uint32_t(field)) * 16777619u;
+      fingerprint = (fingerprint ^ uint32_t(field >> 32)) * 16777619u;
+    }
+  }
   return asset.name + ":" + String(asset.ppk ? 1 : 0) + ":" + String(asset.historyCount)
-    + ":" + String((long long)last) + ":" + String(asset.valuePLN, 2) + ":" + String(asset.gainPLN, 2);
+    + ":" + String((long long)last) + ":" + String(asset.valuePLN, 2) + ":" + String(asset.gainPLN, 2)
+    + ":" + String(fingerprint);
 }
 
 struct AppConfig {
@@ -402,8 +411,10 @@ bool loadPersistentState() {
     for (JsonArray h : history) {
       time_t ts = h[0].as<time_t>();
       int64_t value = h[1].as<int64_t>(), gain = h[2].as<int64_t>();
+      int kind = h[3] | 0;
       if (!h[1].is<int64_t>() || !h[2].is<int64_t>() || value < 0 || value > Money::MAX_CENTS
-          || gain < -Money::MAX_CENTS || gain > Money::MAX_CENTS || !recordManualValuation(a, ts, Money::fromCents(value), Money::fromCents(gain))) valid = false;
+          || gain < -Money::MAX_CENTS || gain > Money::MAX_CENTS || kind < ManualLegacy || kind > ManualValuation
+          || !appendManualEntry(a, {ts, Money::fromCents(value), Money::fromCents(gain), ManualEntry(kind)})) valid = false;
     }
     if (!row["balanceCents"].is<int64_t>() || !row["gainCents"].is<int64_t>()) valid = false;
     Money balance = Money::fromCents(row["balanceCents"].as<int64_t>()), gain = Money::fromCents(row["gainCents"].as<int64_t>());
@@ -562,6 +573,7 @@ bool savePrefs() {
     for (int k = 0; k < manualAssets[i].historyCount; k++) {
       const ManualSnapshot& h = manualAssets[i].history[k];
       JsonArray row = account["history"].add<JsonArray>(); row.add(h.ts); row.add(h.valuePLN.cents); row.add(h.gainPLN.cents);
+      if (h.kind != ManualLegacy) row.add(int(h.kind));
     }
   }
   for (int i = 0; i < receiptCount; ++i) {
@@ -608,16 +620,21 @@ static constexpr time_t MAX_QUOTE_AGE = 7 * 86400;
 bool quoteUsable(const Quote& quote) { return quote.valid && freshTimestamp(quote.asOf, time(nullptr), MAX_QUOTE_AGE); }
 
 struct NetworkLock {
+  bool acquired = false;
   explicit NetworkLock(bool liveQuote = false) {
+    const uint32_t started = millis();
     for (;;) {
+      if (!liveQuote && (WiFi.status() != WL_CONNECTED || uint32_t(millis() - started) >= 30000)) return;
       if (!liveQuote && (fetching.load() || fetchPending.load())) { vTaskDelay(pdMS_TO_TICKS(50)); continue; }
       if (!xSemaphoreTake(networkMutex, pdMS_TO_TICKS(50))) continue;
       // A price refresh may have arrived while history waited for the socket.
       if (!liveQuote && (fetching.load() || fetchPending.load())) { xSemaphoreGive(networkMutex); continue; }
-      break;
+      acquired = true;
+      return;
     }
   }
-  ~NetworkLock() { xSemaphoreGive(networkMutex); }
+  explicit operator bool() const { return acquired; }
+  ~NetworkLock() { if (acquired) xSemaphoreGive(networkMutex); }
 };
 void prepareYahooRequest(HTTPClient& http, WiFiClientSecure& client, const String& url, int timeout) {
   // Preserve the existing Yahoo TLS policy (begin(url) also used insecure TLS),
@@ -795,6 +812,7 @@ time_t getRateAsOf(const String& curr) {
 bool fetchHistoricalClose(const String &sym, time_t period1, time_t period2,
                            time_t target, float &closeOut, String &currencyOut) {
   NetworkLock network;
+  if (!network) return false;
   WiFiClientSecure client;
   HTTPClient http;
   prepareYahooRequest(http, client, "https://query1.finance.yahoo.com/v8/finance/chart/" + urlEncode(sym)
@@ -945,6 +963,10 @@ bool fetchHistoryCloses(const String& sym, const time_t* dates, int count,
     }
   }
   NetworkLock network;
+  if (!network) {
+    failure = sym + ": Waiting for the network or live quotes. Retry shortly.";
+    return false;
+  }
   WiFiClientSecure client;
   HTTPClient http;
   prepareYahooRequest(http, client, "https://query1.finance.yahoo.com/v8/finance/chart/" + urlEncode(sym)
@@ -1015,12 +1037,20 @@ struct HistoryResponse {
 void buildPortfolioPosition(const String& name, const String& kind, HistoryResponse& response) {
   bool manual = kind == "manual";
   bool benchmark = kind == "benchmark";
-  TickerState* ticker = new TickerState{};
-  ManualAsset* asset = new ManualAsset{};
+  std::unique_ptr<TickerState> ticker(manual ? nullptr : new (std::nothrow) TickerState{});
+  std::unique_ptr<ManualAsset> asset(manual ? new (std::nothrow) ManualAsset{} : nullptr);
+  if ((!manual && !ticker) || (manual && !asset)) {
+    response.send(503, "application/json", "{\"error\":\"Device is busy. Retry shortly.\"}");
+    return;
+  }
   bool found = false;
   float currentRate = 0;
   time_t currentRateAsOf = 0;
   time_t now = time(nullptr);
+  if (now < NTP_SYNC_MIN_EPOCH) {
+    response.send(503, "application/json", "{\"error\":\"Waiting for the device clock to sync.\"}");
+    return;
+  }
   xSemaphoreTake(dataMutex, portMAX_DELAY);
   if (manual) {
     for (int i = 0; i < manualCount; i++) if (manualAssets[i].name == name) {
@@ -1039,16 +1069,22 @@ void buildPortfolioPosition(const String& name, const String& kind, HistoryRespo
   }
   xSemaphoreGive(dataMutex);
   if (!found) {
-    delete ticker; delete asset;
     response.send(404, "application/json", "{\"error\":\"Position not found\"}");
     return;
   }
-  time_t* dates = new time_t[MAX_HISTORY_POINTS];
-  int count = now >= NTP_SYNC_MIN_EPOCH ? makeHistoryTimeline(dates, now, benchmark) : 0;
-  float* prices = new float[count];
-  float* rates = new float[count];
-  time_t* priceSources = new time_t[count]{};
-  time_t* fxSources = new time_t[count]{};
+  std::unique_ptr<time_t[]> timeline(new (std::nothrow) time_t[MAX_HISTORY_POINTS]);
+  time_t* dates = timeline.get();
+  int count = dates ? makeHistoryTimeline(dates, now, benchmark) : 0;
+  std::unique_ptr<float[]> priceBuffer(manual ? nullptr : new (std::nothrow) float[count]);
+  std::unique_ptr<float[]> rateBuffer(manual ? nullptr : new (std::nothrow) float[count]);
+  std::unique_ptr<time_t[]> priceSourceBuffer(manual ? nullptr : new (std::nothrow) time_t[count]{});
+  std::unique_ptr<time_t[]> fxSourceBuffer(manual ? nullptr : new (std::nothrow) time_t[count]{});
+  float* prices = priceBuffer.get(); float* rates = rateBuffer.get();
+  time_t* priceSources = priceSourceBuffer.get(); time_t* fxSources = fxSourceBuffer.get();
+  if (!dates || (!manual && (!prices || !rates || !priceSources || !fxSources))) {
+    response.send(503, "application/json", "{\"error\":\"Device is busy. Retry shortly.\"}");
+    return;
+  }
   bool weekly = false, fxWeekly = false, pricesOK = true;
   String currency, failure;
   if (!manual) {
@@ -1115,9 +1151,6 @@ void buildPortfolioPosition(const String& name, const String& kind, HistoryRespo
     response.sendContent(point);
   }
   response.sendContent("]}");
-  delete[] dates; delete[] prices; delete[] rates;
-  delete[] priceSources; delete[] fxSources;
-  delete ticker; delete asset;
 }
 
 struct HistoryJob {
@@ -1129,6 +1162,8 @@ struct HistoryJob {
 HistoryJob historyJobs[2];
 uint32_t historyJobSequence = 0;
 bool historyAvailable = false;
+constexpr unsigned long HISTORY_RESULT_LIFETIME = 90000;
+constexpr unsigned long HISTORY_IDLE_CLIENT = 15000;
 
 void enqueueHistory(const String& name, const String& kind) {
   if (!historyAvailable) { server.send(503, "application/json", "{\"ok\":false,\"error\":\"History worker is unavailable. Restart the device.\"}"); return; }
@@ -1136,7 +1171,9 @@ void enqueueHistory(const String& name, const String& kind) {
   int slot = -1;
   for (int i = 0; i < 2; ++i) {
     auto& j = historyJobs[i];
-    if (j.id.isEmpty() || (j.ready && (j.delivered || millis() - j.touched > 90000))) { slot = i; break; }
+    if (j.id.isEmpty()) { slot = i; break; }
+    if ((j.ready && j.delivered) ||
+        ((j.pending || j.ready) && millis() - j.touched > HISTORY_IDLE_CLIENT)) slot = i;
   }
   if (slot < 0) { xSemaphoreGive(historyMutex); server.send(503, "application/json", "{\"ok\":false,\"error\":\"History worker is busy. Retry shortly.\"}"); return; }
   auto& job = historyJobs[slot]; job = HistoryJob{};
@@ -1168,7 +1205,11 @@ bool processHistoryJobOnce() {
   static int next = 0;
   int slot = -1; String name, kind;
   xSemaphoreTake(historyMutex, portMAX_DELAY);
-  for (auto& j : historyJobs) if (j.ready && millis() - j.touched > 90000) j = HistoryJob{};
+  for (auto& j : historyJobs) {
+    const unsigned long idle = millis() - j.touched;
+    if ((j.ready && idle > HISTORY_RESULT_LIFETIME) ||
+        (j.pending && idle > HISTORY_IDLE_CLIENT)) j = HistoryJob{};
+  }
   for (int offset = 0; offset < 2; ++offset) {
     int i = (next + offset) % 2;
     if (!historyJobs[i].pending) continue;
@@ -1645,6 +1686,11 @@ void handlePortfolio() {
   }
   xSemaphoreGive(dataMutex);
   String data = scriptSafeJson(doc);
+  if (doc.overflowed() || data.isEmpty()) {
+    server.send(503, "text/plain; charset=utf-8", "Charts are busy. Please reload shortly.");
+    return;
+  }
+  server.sendHeader("Cache-Control", "no-cache");
   server.setContentLength(CONTENT_LENGTH_UNKNOWN);
   server.send(200, "text/html; charset=utf-8", "");
   server.sendContent(String("<!DOCTYPE html><html lang='en' data-theme='")
@@ -1659,10 +1705,18 @@ void handlePortfolio() {
 }
 
 void handleRoot() {
+  struct AccountSummary {
+    String name, version;
+    Money valuePLN, gainPLN;
+    bool ppk;
+    time_t last;
+  } localManual[MAX_MANUAL_ASSETS]{};
+  std::unique_ptr<TickerState[]> localData(new (std::nothrow) TickerState[MAX_TICKERS]{});
+  if (!localData) {
+    server.send(503, "text/plain; charset=utf-8", "The tracker is busy. Please reload shortly.");
+    return;
+  }
   xSemaphoreTake(dataMutex, portMAX_DELAY);
-
-  std::unique_ptr<TickerState[]> localData(new TickerState[MAX_TICKERS]{});
-  std::unique_ptr<ManualAsset[]> localManual(new ManualAsset[MAX_MANUAL_ASSETS]{});
   ExRate localRates[MAX_EXCHANGE_RATES];
   int localRateCount = rateCount;
   for (int i = 0; i < localRateCount; ++i) localRates[i] = exchangeRates[i];
@@ -1674,15 +1728,13 @@ void handleRoot() {
     localData[i] = tickerData[i];
     localData[i].quote.valid = quoteUsable(localData[i].quote);
   }
-  for (int i = 0; i < localManualCount; i++) localManual[i] = manualAssets[i];
-  xSemaphoreGive(dataMutex);
-
-  // Sort the snapshot while rates cannot change underneath the comparator.
-  if (localCfg.portfolioMode) {
-    xSemaphoreTake(dataMutex, portMAX_DELAY);
-    sortByValuePLN(localData.get(), localCount);
-    xSemaphoreGive(dataMutex);
+  for (int i = 0; i < localManualCount; i++) {
+    const auto& account = manualAssets[i];
+    localManual[i] = {account.name, manualVersion(account), account.valuePLN, account.gainPLN,
+      account.ppk, account.historyCount ? account.history[account.historyCount - 1].ts : 0};
   }
+  if (localCfg.portfolioMode) sortByValuePLN(localData.get(), localCount);
+  xSemaphoreGive(dataMutex);
 
   JsonDocument config;
   JsonArray names = config["tickers"].to<JsonArray>();
@@ -1733,7 +1785,7 @@ void handleRoot() {
       plClr = (p >= 0) ? "#00cc44" : "#ff4444";
     }
 
-    rows += "<tr>"
+    rows += "<tr data-symbol='" + htmlEscape(rawSym) + "'>"
       + String("<td>") + symLink + "</td>"
       + "<td class='tnowrap' style='font-weight:700'>" + price + "</td>"
       + "<td class='chg' style='color:" + clr + "'>" + arrow + " " + pct + "</td>"
@@ -1751,8 +1803,8 @@ void handleRoot() {
     manualVal += localManual[i].valuePLN;
     manualGain += localManual[i].gainPLN;
     String snapDate = String(todayBuf);
-    if (localManual[i].historyCount > 0) {
-      struct tm snapTm; time_t ts = localManual[i].history[localManual[i].historyCount - 1].ts;
+    if (localManual[i].last > 0) {
+      struct tm snapTm; time_t ts = localManual[i].last;
       localtime_r(&ts, &snapTm); char snapBuf[11]; strftime(snapBuf, sizeof(snapBuf), "%Y-%m-%d", &snapTm);
       snapDate = String(snapBuf);
     }
@@ -1762,7 +1814,7 @@ void handleRoot() {
     account["id"] = i; account["name"] = localManual[i].name;
     account["kind"] = localManual[i].ppk ? "ppk" : "savings";
     account["value"] = localManual[i].valuePLN; account["gain"] = localManual[i].gainPLN;
-    account["version"] = manualVersion(localManual[i]);
+    account["version"] = localManual[i].version;
   }
 
   String holdRows = "";
@@ -1783,7 +1835,7 @@ void handleRoot() {
     if (havePl) { totalRealPL += pl; anyRealPl = true; }
 
     String field = htmlEscape(localData[i].sym);
-    holdRows += "<tr><td>" + field + "</td>"
+    holdRows += "<tr data-symbol='" + field + "'><td>" + field + "</td>"
       + "<td class='tnowrap'>" + String(qty, 4) + "</td>"
       + "<td class='tnowrap'>" + (qty > 0 ? String(avgCost, 2) : "&mdash;") + "</td>"
       + "<td class='tnowrap' style='color:" + plClr + "'>" + plStr + "</td>"
@@ -1802,7 +1854,12 @@ void handleRoot() {
   }
 
   std::vector<String> txRows;
-  std::unique_ptr<TransactionRef[]> txOrder(new TransactionRef[MAX_TICKERS * MAX_LOTS]);
+  std::unique_ptr<TransactionRef[]> txOrder(new (std::nothrow) TransactionRef[MAX_TICKERS * MAX_LOTS]);
+  String configJson = scriptSafeJson(config);
+  if (!txOrder || config.overflowed() || configJson.isEmpty()) {
+    server.send(503, "text/plain; charset=utf-8", "The tracker is busy. Please reload shortly.");
+    return;
+  }
   int transactionCount = newestTransactions(localData.get(), localCount, txOrder.get(), MAX_TICKERS * MAX_LOTS);
   int shown = min(transactionCount, MAX_LOTS_SHOWN);
   txRows.reserve(shown + MAX_TICKERS + 1);
@@ -1843,14 +1900,14 @@ void handleRoot() {
 
   TrackerPage page{
     localCfg.darkMode, localCfg.portfolioMode, anyMissing, anyRealPl,
-    rows, holdRows, std::move(txRows), manualRows, tickerOptions, scriptSafeJson(config),
+    rows, holdRows, std::move(txRows), manualRows, tickerOptions, std::move(configJson),
     totalVal, totalPL, totalRealPL,
     localCfg.refreshSec, localCfg.brightness, MIN_REFRESH,
     localCfg.nightModeEnabled, localCfg.nightFrom, localCfg.nightTo,
     localCfg.chartRange, rangeLabel(localCfg.chartRange)
   };
   // Release financial snapshots before rendering the response.
-  localData.reset(); localManual.reset(); txOrder.reset();
+  localData.reset(); txOrder.reset();
   sendRootHtml(server, page);
 
 }
@@ -2000,6 +2057,12 @@ void handleSaveManual() {
   String message = "Manual valuations saved!";
   time_t now = time(nullptr);
   xSemaphoreTake(dataMutex, portMAX_DELAY);
+  for (int i = 0; i < manualCount; ++i) {
+    for (int k = 0; k < manualAssets[i].historyCount; ++k) {
+      if (manualAssets[i].history[k].kind != ManualLegacy) ok = false;
+    }
+  }
+  if (!ok) message = "Reload the tracker and update each account separately to preserve its operation history.";
   for (int i = 0; ok && i < requested; ++i) {
     String name = server.arg("mname" + String(i)); name.trim();
     Money value, gain;
@@ -2043,7 +2106,7 @@ void handleManualAction() {
   String op = server.arg("op"), name = server.arg("name"); name.trim();
   if (op == "create" && server.arg("kind") == "ppk" && name.isEmpty()) name = "PPK";
   time_t ts = parseDateYMD(server.arg("date")), now = time(nullptr);
-  bool dated = op != "edit" && op != "delete";
+  bool dated = op != "edit" && op != "delete" && op != "remove-entry";
   bool ok = !dated || (ts > 0 && now >= NTP_SYNC_MIN_EPOCH && ts <= historyDayEnd(now));
   String message = "Check the date and amounts. Future dates are not supported.";
   std::unique_ptr<ManualAsset> next(new ManualAsset{});
@@ -2059,7 +2122,7 @@ void handleManualAction() {
     for (int i = 0; i < manualCount; ++i) if (manualAssets[i].name == name) ok = false;
     if (ok) {
       next->name = name; next->ppk = server.arg("kind") == "ppk";
-      ok = recordManualValuation(*next, ts, value, Money::fromCents(value.cents - capital.cents));
+      ok = appendManualEntry(*next, {ts, value, Money::fromCents(value.cents - capital.cents), ManualOpening});
       if (ok) manualAssets[manualCount++] = *next;
     } else message = "Check the opening balance and contributions. Names must be unique; the limit is four accounts.";
   } else {
@@ -2089,9 +2152,16 @@ void handleManualAction() {
       for (int i = 0; i < manualCount; ++i) if (i != id && manualAssets[i].name == name) ok = false;
       if (ok) { next->name = name; next->ppk = server.arg("kind") == "ppk"; manualAssets[id] = *next; }
       else message = "Enter a unique name and choose the account type.";
+    } else if (ok && op == "remove-entry") {
+      int entry;
+      ok = readInteger("entry", entry, 1, next->historyCount - 1) && removeManualEntry(*next, entry);
+      if (ok) manualAssets[id] = *next;
+      else message = "This entry cannot be removed because a later balance depends on it or would become invalid.";
     } else if (ok) {
       Money value, gain;
+      ManualEntry kind = ManualValuation;
       if (op == "savings" && !next->ppk) {
+        kind = ManualSavings;
         Money deposit, interest;
         ok = readMoneyNumber("deposit", deposit) && readMoneyNumber("interest", interest)
           && (deposit != 0 || interest != 0)
@@ -2099,6 +2169,7 @@ void handleManualAction() {
       } else if (op == "ppk-deposit" && next->ppk) {
         Money employee, employer, state, reported;
         bool haveValuation = !server.arg("value").isEmpty();
+        kind = haveValuation ? ManualContributionValued : ManualContribution;
         ok = readMoneyNumber("employee", employee) && readMoneyNumber("employer", employer) && readMoneyNumber("state", state)
           && (employee > 0 || employer > 0 || state > 0)
           && (!haveValuation || readMoneyNumber("value", reported))
@@ -2111,7 +2182,9 @@ void handleManualAction() {
           ok = false; message = "Record PPK contributions first. Otherwise the entire account balance would incorrectly count as profit.";
         }
       } else ok = false;
-      if (ok) ok = recordManualValuation(*next, ts, value, gain);
+      if (ok && !next->historyCount)
+        ok = appendManualEntry(*next, {ts, next->valuePLN, next->gainPLN, ManualOpening});
+      if (ok) ok = appendManualEntry(*next, {ts, value, gain, kind});
       if (ok) manualAssets[id] = *next;
     }
   }
@@ -2280,9 +2353,63 @@ void handleApiQuotes() {
 }
 
 void handleForceRefresh() {
-  fetchPending = true;
+  if (!fetching.load()) fetchPending = true;
+  if (server.arg("format") == "json") {
+    server.send(200, "application/json", "{\"ok\":true}");
+    return;
+  }
   server.send(200, "text/html; charset=utf-8",
     buildRedirectPage(cfg.darkMode, "\xf0\x9f\x94\x84", "Refreshing..."));
+}
+
+// Only cached prices and calculated totals. A browser refresh never queues Yahoo work.
+void handleLivePrices() {
+  JsonDocument doc;
+  JsonArray rows = doc["rows"].to<JsonArray>();
+  double totalValue = 0, periodPL = 0, holdingPL = 0;
+  bool missing = false, haveHoldingPL = false, incomplete = false;
+  xSemaphoreTake(dataMutex, portMAX_DELAY);
+  doc["range"] = cfg.chartRange;
+  doc["revision"] = persistentStore.revision();
+  for (int i = 0; i < tickerCount; ++i) {
+    const auto& ticker = tickerData[i];
+    bool usable = quoteUsable(ticker.quote);
+    float rate = usable ? getRateToPLN(ticker.quote.currency) : 0;
+    JsonObject row = rows.add<JsonObject>();
+    row["symbol"] = ticker.sym;
+    if (usable) {
+      row["price"] = rate > 0 ? (double)ticker.quote.price * rate : ticker.quote.price;
+      row["pct"] = ticker.quote.pct;
+    }
+    row["currency"] = usable && rate <= 0 ? getCurrencySymbol(ticker.quote.currency) : String();
+    row["cached"] = usable && ticker.quote.errors > 0;
+    incomplete |= !usable || rate <= 0;
+    missing |= ticker.holdings > 0 && (!usable || rate <= 0);
+    double value, gain, cost;
+    if (computePeriodPLFor(ticker, value, gain, rate)) {
+      row["value"] = value; row["periodPL"] = gain;
+      totalValue += value; periodPL += gain;
+    }
+    if (computePLFor(ticker, value, cost, gain, rate)) {
+      row["holdingPL"] = gain; holdingPL += gain; haveHoldingPL = true;
+    }
+  }
+  for (int i = 0; i < manualCount; ++i) {
+    totalValue += manualAssets[i].valuePLN;
+    holdingPL += manualAssets[i].gainPLN;
+    haveHoldingPL = true;
+  }
+  xSemaphoreGive(dataMutex);
+  doc["totalValue"] = totalValue; doc["periodPL"] = periodPL; doc["holdingPL"] = holdingPL;
+  doc["haveHoldingPL"] = haveHoldingPL; doc["missing"] = missing; doc["incomplete"] = incomplete;
+  doc["refreshing"] = fetching.load() || fetchPending.load();
+  String json;
+  if (doc.overflowed() || !serializeJson(doc, json)) {
+    server.send(503, "application/json", "{\"error\":\"Device is busy. Retry shortly.\"}");
+    return;
+  }
+  server.sendHeader("Cache-Control", "no-store");
+  server.send(200, "application/json", json);
 }
 
 void handleApiTransactions() {
@@ -2334,12 +2461,39 @@ void handleApiSavingsPPK() {
       JsonObject row = history.add<JsonObject>();
       formatMoney(copy[i].history[k].valuePLN,valueText);formatMoney(copy[i].history[k].gainPLN,gainText);
       row["ts"] = copy[i].history[k].ts; row["valuePLN"] = serialized(String(valueText)); row["gainPLN"] = serialized(String(gainText));
+      if (copy[i].history[k].kind != ManualLegacy) row["entryKind"] = int(copy[i].history[k].kind);
     }
     String json; serializeJson(doc, json);
     if (i) server.sendContent(",");
     server.sendContent(json);
   }
   server.sendContent("]"); server.sendContent("");
+}
+
+void handleSavingsEntries() {
+  int id;
+  std::unique_ptr<ManualAsset> account(new (std::nothrow) ManualAsset{});
+  if (!account) { server.send(503, "application/json", "{\"error\":\"Device is busy. Retry shortly.\"}"); return; }
+  xSemaphoreTake(dataMutex, portMAX_DELAY);
+  bool found = readInteger("id", id, 0, manualCount - 1);
+  if (found) *account = manualAssets[id];
+  xSemaphoreGive(dataMutex);
+  if (!found || server.arg("version") != manualVersion(*account)) {
+    server.send(409, "application/json", "{\"error\":\"The account changed. Reload the tracker.\"}");
+    return;
+  }
+  server.sendHeader("Cache-Control", "no-store");
+  server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+  server.send(200, "application/json", "");
+  server.sendContent("[");
+  for (int i = 0; i < account->historyCount; ++i) {
+    const auto& row = account->history[i];
+    server.sendContent(String(i ? ",[" : "[") + String((long long)row.ts) + ","
+      + String((long long)row.valuePLN.cents) + "," + String((long long)row.gainPLN.cents)
+      + "," + String(int(row.kind)) + "]");
+  }
+  server.sendContent("]");
+  server.sendContent("");
 }
 
 #include "backup_restore.h"
@@ -2410,8 +2564,10 @@ void setup() {
   server.on("/editlot", HTTP_POST, handleEditLot);
   server.on("/refresh", HTTP_GET, handleForceRefresh);
   server.on("/api/quotes", HTTP_GET, handleApiQuotes);
+  server.on("/api/live-prices", HTTP_GET, handleLivePrices);
   server.on("/api/transactions", HTTP_GET, handleApiTransactions);
   server.on("/api/savings-ppk", HTTP_GET, handleApiSavingsPPK);
+  server.on("/api/savings-entries", HTTP_GET, handleSavingsEntries);
   server.on("/api/manual-investments", HTTP_GET, handleApiSavingsPPK); // Legacy bookmarks/API clients.
   server.on("/api/restore-preview", HTTP_POST, handleRestorePreview, handleRestoreUpload);
   server.on("/api/restore", HTTP_POST, handleRestoreCommit);

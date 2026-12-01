@@ -72,7 +72,7 @@ if(fs.existsSync(path.join(jsonInclude,'ArduinoJson.h'))){
   const historyCheck=compile('check_history.cpp','check_history',['-I',path.join(__dirname,'stubs'),'-I',output,'-I',jsonInclude]);
   execFileSync(historyCheck,[],{stdio:'inherit'});
   fs.writeFileSync(path.join(output,'portfolio-models-under-test.h'),constants+'\n'+models+'\nconstexpr time_t NTP_SYNC_MIN_EPOCH=1700000000;');
-  fs.writeFileSync(path.join(output,'backups-under-test.h'),part('void handleApiTransactions()','#include "backup_restore.h"'));
+  fs.writeFileSync(path.join(output,'backups-under-test.h'),part('void handleApiTransactions()','void handleSavingsEntries()'));
   const backups=compile('check_backups.cpp','check_backups',['-I',path.join(__dirname,'stubs'),'-I',output,'-I',jsonInclude]);execFileSync(backups,[],{stdio:'inherit'});
   const restore=compile('check_restore.cpp','check_restore',['-I',path.join(__dirname,'stubs'),'-I',output,'-I',jsonInclude]);execFileSync(restore,[],{stdio:'inherit'});
   const timeline=firmware.slice(firmware.indexOf('int makeHistoryTimeline('),firmware.indexOf('struct HistoryBar {'));
@@ -165,8 +165,16 @@ async function browserTests(){
     };
     let failToyota=false,failBTC=false,failBenchmark=false,failSecond=false,theme='dark',posts=[],historyRequests=[];
     let restorePreviewFails=false,dropRestoreResponse=false,previewPosts=[],restorePosts=[];
+    let livePrice=201000,liveOffline=false;
     await page.route(testOrigin+'/**',async route=>{
       const request=route.request(),url=new URL(request.url());
+      if(url.pathname==='/api/live-prices'){
+        const live={range:'1d',revision:0,rows:[{symbol:'BTC-USD',price:livePrice,pct:2,value:15000,periodPL:300,holdingPL:5000}],totalValue:101171.42,periodPL:300,holdingPL:7762.77,haveHoldingPL:true,refreshing:false,missing:false};
+        await route.fulfill({status:liveOffline?503:200,contentType:'application/json',body:JSON.stringify(live)});return;
+      }
+      if(url.pathname==='/api/savings-entries'){
+        await route.fulfill({contentType:'application/json',body:JSON.stringify([[dates[0],10000,0,0],[dates[2],7617142,126277,2]])});return;
+      }
       if(['/api/transactions','/api/savings-ppk'].includes(url.pathname)){
         await route.continue();return;
       }
@@ -192,6 +200,28 @@ async function browserTests(){
       await route.fulfill({contentType:'text/html',body:render(url.pathname==='/portfolio'?'history':'tracker',theme)});
     });
     await page.goto(testOrigin+'/');
+    const liveCell='#livePrices tbody tr:first-child td:nth-child(2)';
+    await page.waitForFunction(selector=>document.querySelector(selector)?.textContent==='201000.00',liveCell);
+    liveOffline=true;
+    await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true})));
+    await page.waitForFunction(()=>document.querySelector('#liveStatus').textContent.includes('Retrying'));
+    assert.equal(await page.locator(liveCell).textContent(),'201000.00');
+    liveOffline=false;livePrice=202000;
+    await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true})));
+    await page.waitForFunction(selector=>document.querySelector(selector)?.textContent==='202000.00',liveCell);
+    await page.locator('#manualRows a').first().click();
+    await page.locator('#manualAction').selectOption('history');
+    await page.locator('#manualLedgerRows button').waitFor();
+    assert.equal(await page.locator('#manualAction').evaluate(select=>getComputedStyle(select).appearance),'none');
+    await page.locator('#manualDialog').screenshot({path:path.join(output,'savings-history-desktop.png')});
+    await page.setViewportSize({width:390,height:844});
+    assert.equal(await page.locator('#manualLedger .tbl-wrap').evaluate(table=>table.scrollWidth<=table.clientWidth),true);
+    await page.locator('#manualDialog').screenshot({path:path.join(output,'savings-history-mobile.png')});
+    await page.setViewportSize({width:1280,height:1000});
+    await page.locator('#manualLedgerRows button').click();
+    await page.waitForFunction(()=>!document.getElementById('manualDialog').open);
+    assert.equal(posts.at(-1).body.get('op'),'remove-entry');
+    assert.equal(posts.at(-1).body.get('entry'),'1');
     assert.equal(await page.locator('[data-tracker-save]:disabled').count(),0);
     const incomplete=await browser.newPage();
     await incomplete.setContent(render('tracker').split("<script type='application/json'")[0]);
@@ -319,7 +349,7 @@ async function browserTests(){
     assert.match(await preview(),/81421,42PLN/);assert.match(await preview(),/1512,77PLN/);
     await page.screenshot({path:path.join(output,'savings-desktop.png')});
     await page.locator('#manualSubmit').click();await page.waitForFunction(()=>!document.getElementById('manualDialog').open);
-    const savingsPost=posts.find(p=>p.url==='/manual-action');
+    const savingsPost=posts.find(p=>p.url==='/manual-action'&&p.body.get('op')==='savings');
     assert.equal(savingsPost.body.get('deposit'),'5000');assert.equal(savingsPost.body.get('interest'),'250');
     assert.equal(savingsPost.body.get('version'),'toyota-v1');assert.equal(savingsPost.body.get('id'),'0');
     await openAccount(1);
@@ -508,7 +538,12 @@ async function browserTests(){
     await page.waitForFunction(()=>document.getElementById('status').textContent.includes('History loaded'));assert.equal(await normalized('gain'),'+7762,77PLN');
     history['BTC-USD'].points[2]=[dates[2],null,null];await page.reload();await page.waitForFunction(()=>document.getElementById('status').textContent.includes('History loaded'));
     assert.equal(await page.locator('#value').textContent(),'—');
-    theme='light';await page.locator('.page-tabs a').filter({hasText:'Tracker'}).click();
+    theme='light';livePrice=203000;await page.locator('.page-tabs a').filter({hasText:'Tracker'}).click();
+    await page.waitForFunction(selector=>document.querySelector(selector)?.textContent==='203000.00',liveCell);
+    await page.locator('[name=ahi_BTC-USD]').fill('220000');
+    livePrice=204000;await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true})));
+    await page.waitForFunction(selector=>document.querySelector(selector)?.textContent==='204000.00',liveCell);
+    assert.equal(await page.locator('[name=ahi_BTC-USD]').inputValue(),'220000');
     assert.equal(await page.evaluate(()=>getComputedStyle(document.body).backgroundColor),'rgb(240, 240, 245)');
     await page.screenshot({path:path.join(output,'tracker-light.png'),fullPage:true});
     assert.deepEqual(errors,[]);

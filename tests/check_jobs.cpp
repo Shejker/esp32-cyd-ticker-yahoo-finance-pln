@@ -26,5 +26,9 @@ int main(){
   server.args={{"id",price}};handleHistoryJob();assert(server.status==200&&server.html.find("123.4500")!=std::string::npos);
   server.args={{"id",second}};handleHistoryJob();assert(server.status==200);
   server.args={{"id","missing"}};handleHistoryJob();assert(server.status==404);
+  enqueueHistory("ABANDONED","ticker");String abandoned=jobId();
+  clockMillis+=HISTORY_IDLE_CLIENT+1;
+  assert(!processHistoryJobOnce());
+  server.args={{"id",abandoned}};handleHistoryJob();assert(server.status==404);
   puts("PASS: actual asynchronous history queue, non-blocking admission/poll, capacity handling, poll retries and historical-price jobs.");
 }

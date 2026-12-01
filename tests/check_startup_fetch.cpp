@@ -121,6 +121,10 @@ int main(){
   {NetworkLock history;assert(acquireCalls==2&&releases==1&&priorityWaits==2);}assert(releases==2);
   reset();fetchPending=true;fetching=true;
   {NetworkLock live(true);assert(networkHeld&&priorityWaits==0);}assert(!networkHeld);
+  reset();WiFi.online=false;
+  {NetworkLock history;assert(!history&&!networkHeld);}assert(releases==0);
+  reset();
+  {NetworkLock history;assert(!history&&!networkHeld&&clockMs>=30100);}assert(releases==0);
 
   reset();ticker("WEBN.DE","EUR");ticker("BTC-USD","USD");ticker("ANAV.DE","EUR");ticker("LOCAL","PLN");
   fixtures["EURPLN=X"]={"PLN",4.25f,200};fixtures["USDPLN=X"]={"PLN",3.85f,200};

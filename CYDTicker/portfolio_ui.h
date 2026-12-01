@@ -17,7 +17,7 @@ header{margin:18px 0}h1{font-size:22px;margin:0 0 8px}p{color:var(--muted);line-
 .toolbar{padding:14px;display:flex;flex-wrap:wrap;align-items:center;gap:12px;justify-content:space-between}
 .tabs,.periods{display:flex;flex-wrap:wrap;gap:5px}button,select{font:inherit;font-size:12px;border-radius:8px;border:1px solid var(--border);background:transparent;color:var(--text);padding:9px 12px;cursor:pointer}button.active{background:var(--accent);color:var(--bg);border-color:var(--accent)}button:hover{border-color:var(--accent)}button:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:3px}select{background:var(--panel);min-width:150px}.controls{display:flex;align-items:center;gap:10px}
 #single-wrap[hidden]{display:none}.status{font-size:12px;margin:12px 2px;color:var(--muted)}.warning{color:var(--negative)}#retry{padding:4px 8px;margin-left:8px}
-.position-picker{position:relative}#position{min-width:150px;display:flex;justify-content:space-between;gap:18px;align-items:center;background:var(--panel)}#position::after{content:'⌄';color:var(--muted)}#position-list{position:absolute;top:calc(100% + 6px);left:0;min-width:100%;width:max-content;max-width:calc(100vw - 40px);max-height:320px;overflow:auto;z-index:3;background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:5px;box-shadow:0 8px 24px #0004}#position-list[hidden]{display:none}.position-group-label{font-size:10px;color:var(--muted);padding:9px 8px 5px}.position-option{display:flex;align-items:center;text-align:left;gap:18px;width:100%;border:0;border-radius:4px;padding:8px}.position-option:hover,.position-option:focus-visible{background:var(--border)}.position-check{margin-left:auto;visibility:hidden}.position-option[aria-selected=true] .position-check{visibility:visible}#benchmark-status{font-size:11px}#benchmark-retry{padding:4px 8px;margin-top:8px}#benchmark-table td small{display:block;font-size:10px;color:var(--muted);margin-top:4px}
+.position-picker{position:relative}#position{min-width:150px;display:flex;justify-content:space-between;gap:18px;align-items:center;background:var(--panel)}#position::after{content:'';flex:0 0 14px;height:14px;background:center/contain no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m3 6 5 5 5-5' fill='none' stroke='%237c8394' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")}#position-list{position:absolute;top:calc(100% + 6px);left:0;min-width:100%;width:max-content;max-width:calc(100vw - 40px);max-height:320px;overflow:auto;z-index:3;background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:5px;box-shadow:0 8px 24px #0004}#position-list[hidden]{display:none}.position-group-label{font-size:10px;color:var(--muted);padding:9px 8px 5px}.position-option{display:flex;align-items:center;text-align:left;gap:18px;width:100%;border:0;border-radius:4px;padding:8px}.position-option:hover,.position-option:focus-visible{background:var(--border)}.position-check{margin-left:auto;visibility:hidden}.position-option[aria-selected=true] .position-check{visibility:visible}#benchmark-status{font-size:11px}#benchmark-retry{padding:4px 8px;margin-top:8px}#benchmark-table td small{display:block;font-size:10px;color:var(--muted);margin-top:4px}
 .stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:16px 0}.stat{padding:18px}.stat strong{font-size:24px;display:block;margin:9px 0 5px;font-variant-numeric:tabular-nums;letter-spacing:-.5px}.stat small{font-size:11px;color:var(--muted)}.positive{color:var(--positive)}.negative{color:var(--negative)}
 .card{padding:20px;margin-top:16px}.chart-head{display:flex;justify-content:space-between;align-items:start;gap:12px}h2{font-size:17px;letter-spacing:-.3px;margin:0 0 5px}.badge{font-size:11px;padding:5px 9px;border-radius:6px;border:1px solid var(--border);white-space:nowrap;color:var(--muted)}
 .legend{display:flex;flex-wrap:wrap;gap:7px;margin:16px 0 8px}.legend button{padding:6px 9px;display:flex;align-items:center;gap:7px}.legend button.off{opacity:.45}.swatch{height:9px;width:9px;border-radius:50%;display:inline-block}.chart{position:relative;height:310px;margin-top:12px}canvas{width:100%;height:100%;display:block;touch-action:pan-y}
@@ -252,26 +252,36 @@ function renderLoadStatus(){
  el('status').classList.toggle('warning',!!selectedFailed.length);el('retry').hidden=!failed.length;el('retry').disabled=benchmarkBusy;
 }
 function normalizePoints(data){var byDay=new Map();data.points.forEach(function(q){byDay.set(day(q[0]),[day(q[0]),q[1],q[2],q[3]||0,q[4]||0]);});data.points=Array.from(byDay.values()).sort(function(a,b){return a[0]-b[0];});return data;}
+var historyController=new AbortController(),resumeHistory=false;
+window.addEventListener('pagehide',function(){historyController.abort();});
+window.addEventListener('pageshow',function(event){
+ if(!event.persisted)return;
+ historyController=new AbortController();
+ if(state.busy||benchmarkBusy)resumeHistory=true;else load();
+});
+function resumeAfterNavigation(){if(resumeHistory){resumeHistory=false;load();}}
 async function loadBenchmarks(){
- if(benchmarkBusy||state.busy||!cashFlows.length)return;benchmarkBusy=true;render();
+ var signal=historyController.signal;
+ if(benchmarkBusy||state.busy||!cashFlows.length||signal.aborted)return;benchmarkBusy=true;render();
  for(var i=0;i<benchmarks.length;i++){var b=benchmarks[i];if(b.data&&!b.error&&!b.failed)continue;
-  try{var result=await requestJson('/api/portfolio-position?kind=benchmark&name='+encodeURIComponent(b.symbol)),r=result.response,data=result.data;if(!r.ok)throw new Error('HTTP '+r.status);if(!data.ok)throw new Error(data.error||'ETF or FX prices unavailable');b.data=normalizePoints(data);b.error='';}
-  catch(error){b.data=null;b.error=error.message;}render();
+  try{var result=await requestJson('/api/portfolio-position?kind=benchmark&name='+encodeURIComponent(b.symbol),{signal:signal}),r=result.response,data=result.data;if(!r.ok||!data.ok)throw new Error(data.error||'ETF or FX prices unavailable (HTTP '+r.status+')');b.data=normalizePoints(data);b.error='';}
+  catch(error){if(signal.aborted)break;b.data=null;b.error=error.message;}render();
  }
- benchmarkBusy=false;render();
+ benchmarkBusy=false;render();resumeAfterNavigation();
 }
 async function load(){
- if(state.busy||benchmarkBusy)return;state.busy=true;el('retry').hidden=true;render();
+ var signal=historyController.signal;
+ if(state.busy||benchmarkBusy||signal.aborted)return;state.busy=true;el('retry').hidden=true;render();
  // Saved account history needs no Yahoo requests. Show it first, and give a
  // directly selected position priority so unrelated tickers cannot delay it.
  var order=positions.slice().sort(function(a,b){var rank=function(p){return state.mode==='single'&&p.id===state.single?0:p.kind==='manual'?1:2;};return rank(a)-rank(b)||a.id-b.id;});
  for(var i=0;i<order.length;i++){
  var p=order[i];if(p.data&&!p.error)continue;el('status').textContent='Loading '+p.name+' · '+(i+1)+' / '+positions.length;
- try{var result=await requestJson('/api/portfolio-position?kind='+encodeURIComponent(p.kind)+'&name='+encodeURIComponent(p.name)),r=result.response,data=result.data;if(!r.ok)throw new Error('HTTP '+r.status);if(!data.ok)throw new Error(data.error||'Historical price or FX data unavailable');
+ try{var result=await requestJson('/api/portfolio-position?kind='+encodeURIComponent(p.kind)+'&name='+encodeURIComponent(p.name),{signal:signal}),r=result.response,data=result.data;if(!r.ok||!data.ok)throw new Error(data.error||'Historical price or FX data unavailable (HTTP '+r.status+')');
  p.data=normalizePoints(data);p.error='';}
- catch(error){p.data=null;p.error=error.message;}render();
+ catch(error){if(signal.aborted)break;p.data=null;p.error=error.message;}render();
  }
- state.busy=false;render();await loadBenchmarks();
+ state.busy=false;render();if(signal.aborted)resumeAfterNavigation();else await loadBenchmarks();
 }
 el('retry').onclick=load;el('benchmark-retry').onclick=loadBenchmarks;load();
 })();

@@ -62,7 +62,58 @@ inline void formatMoney(Money money,char (&text)[32]) {
 
 // Platform-independent ledger rules shared by live prices and history charts.
 struct Lot { time_t ts; float qty; float pricePLN; uint32_t id = 0; };
-struct ManualSnapshot { time_t ts; Money valuePLN; Money gainPLN; };
+enum ManualEntry { ManualLegacy, ManualOpening, ManualSavings, ManualContribution, ManualContributionValued, ManualValuation };
+struct ManualSnapshot { time_t ts; Money valuePLN; Money gainPLN; ManualEntry kind = ManualLegacy; };
+
+// Keep operations from the same day separately. Charts already use the last
+// balance of each day. The oldest retained row serves as a replay baseline.
+template<class Asset>
+bool appendManualEntry(Asset& asset, ManualSnapshot entry) {
+  int& count = asset.historyCount;
+  const int capacity = sizeof(asset.history) / sizeof(asset.history[0]);
+  if (entry.ts <= 0 || !std::isfinite(entry.valuePLN) || !std::isfinite(entry.gainPLN)
+      || entry.valuePLN < 0 || (count && entry.ts < asset.history[count - 1].ts)) return false;
+  if (count == capacity) {
+    std::move(asset.history + 1, asset.history + count, asset.history);
+    asset.history[0].kind = ManualLegacy;
+    --count;
+  }
+  asset.history[count++] = entry;
+  asset.valuePLN = entry.valuePLN;
+  asset.gainPLN = entry.gainPLN;
+  return true;
+}
+
+template<class Asset>
+bool removeManualEntry(Asset& asset, int index) {
+  const int count = asset.historyCount;
+  if (index <= 0 || index >= count) return false;
+  if (asset.history[index].kind == ManualLegacy && index != count - 1) return false;
+  // The caller supplies a scratch copy. Publish only if the entire replay is valid.
+  ManualSnapshot oldPrevious = asset.history[index];
+  ManualSnapshot previous = asset.history[index - 1];
+  for (int i = index + 1; i < count; ++i) {
+    const ManualSnapshot old = asset.history[i];
+    if (old.kind == ManualLegacy || old.kind == ManualOpening) return false;
+    const int64_t capitalDelta = (old.valuePLN.cents - old.gainPLN.cents)
+      - (oldPrevious.valuePLN.cents - oldPrevious.gainPLN.cents);
+    ManualSnapshot next = old;
+    if (old.kind == ManualSavings || old.kind == ManualContribution) {
+      next.valuePLN = Money::fromCents(previous.valuePLN.cents + old.valuePLN.cents - oldPrevious.valuePLN.cents);
+      next.gainPLN = Money::fromCents(previous.gainPLN.cents + old.gainPLN.cents - oldPrevious.gainPLN.cents);
+    } else {
+      next.gainPLN = Money::fromCents(old.valuePLN.cents - (previous.valuePLN.cents - previous.gainPLN.cents + capitalDelta));
+    }
+    if (!std::isfinite(next.valuePLN) || !std::isfinite(next.gainPLN) || next.valuePLN < 0) return false;
+    asset.history[i - 1] = next;
+    previous = next;
+    oldPrevious = old;
+  }
+  --asset.historyCount;
+  asset.valuePLN = previous.valuePLN;
+  asset.gainPLN = previous.gainPLN;
+  return true;
+}
 
 struct TransactionRef { int ticker; int lot; time_t ts; };
 

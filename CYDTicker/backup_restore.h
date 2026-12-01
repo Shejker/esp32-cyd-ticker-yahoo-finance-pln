@@ -125,11 +125,16 @@ bool validateRestoreFile(TickerState* tickers, int& count, ManualAsset* accounts
       if (history.size() > MAX_MANUAL_SNAPSHOTS) return fail("Account history exceeds sixty valuations.");
       time_t previous = 0;
       for (JsonVariant entry : history) {
-        int64_t stamp=0;Money v,g;
+        int64_t stamp=0, kind=ManualLegacy;Money v,g;
         if (!entry.is<JsonObject>() || !backupInteger(entry["S:ts"],stamp)) return fail("Invalid account valuation entry.");
-        if (stamp < earliest || stamp > latest || stamp <= previous || isSameLocalDay(previous,(time_t)stamp)
+        if (!entry["S:entryKind"].isUnbound() &&
+            (!backupInteger(entry["S:entryKind"],kind) || kind < ManualOpening || kind > ManualValuation
+              || (kind == ManualOpening && account.historyCount))) return fail("Invalid account operation type.");
+        if (stamp < earliest || stamp > latest || stamp < previous
+            || (kind == ManualLegacy && isSameLocalDay(previous,(time_t)stamp))
             || !backupMoney(entry["S:valuePLN"],v) || !backupMoney(entry["S:gainPLN"],g) || v < 0) return fail("Invalid valuation date, amount, chronology or duplicate day.");
-        account.history[account.historyCount++] = {(time_t)stamp,v,g}; previous = (time_t)stamp; ++valuations;
+        if (!appendManualEntry(account, {(time_t)stamp,v,g,ManualEntry(kind)})) return fail("Invalid account operation.");
+        previous = (time_t)stamp; ++valuations;
       }
       if (account.historyCount) { const auto& last = account.history[account.historyCount-1]; if (last.valuePLN.cents != value.cents || last.gainPLN.cents != gain.cents) return fail("Account balance does not match its last valuation."); }
       account.valuePLN = value; account.gainPLN = gain; ++manual;

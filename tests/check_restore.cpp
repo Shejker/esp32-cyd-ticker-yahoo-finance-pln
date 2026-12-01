@@ -107,9 +107,12 @@ int main(){
   for(int i=0;i<tickerCount;++i){tickerData[i]=TickerState{};tickerData[i].sym="TEST"+String(i);tickerData[i].lotCount=MAX_LOTS;
     for(int k=0;k<MAX_LOTS;++k)tickerData[i].lots[k]={parseCalendarDate("2026-01-01")+k*86400,1e-10f,326656.44f,nextLotId++};refreshHoldings(tickerData[i]);}
   for(int i=0;i<manualCount;++i){manualAssets[i]=ManualAsset{};manualAssets[i].name="Savings "+String(i);
-    for(int k=0;k<MAX_MANUAL_SNAPSHOTS;++k)assert(recordManualValuation(manualAssets[i],parseCalendarDate("2026-01-01")+k*86400,Money::fromCents(123456789+k),Money::fromCents(126277+k)));}
+    for(int k=0;k<MAX_MANUAL_SNAPSHOTS;++k)
+      assert(appendManualEntry(manualAssets[i],{parseCalendarDate("2026-01-01")+(k/2)*86400,
+        Money::fromCents(123456789+k),Money::fromCents(126277+k),k?ManualValuation:ManualOpening}));}
   assert(savePrefs());handleApiTransactions();exportedTransactions=server.html;assert(exportedTransactions.size()<MAX_BACKUP_BYTES);
   summary=preview(exportedTransactions);assert(summary["ok"]&&summary["count"]==480);commit(summary,"restore-max-tx00001");assert(reply()["ok"]&&loadPersistentState()&&tickerData[7].lotCount==60);
   handleApiSavingsPPK();exportedSavings=server.html;summary=preview(exportedSavings,"savings-ppk");assert(summary["ok"]&&summary["valuations"]==240);commit(summary,"restore-max-ppk0001");assert(reply()["ok"]&&loadPersistentState()&&manualAssets[3].historyCount==60&&manualAssets[3].valuePLN.cents==123456848);
+  assert(manualAssets[3].history[0].ts==manualAssets[3].history[1].ts&&manualAssets[3].history[1].kind==ManualValuation);
   puts("PASS: actual streaming restore preview/confirmation, export round-trip, category isolation, validation, maximum capacity, CRC, expiry, stale data, rollback and idempotent/reboot retries.");
 }
