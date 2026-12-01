@@ -80,7 +80,7 @@ bool validateRestoreFile(TickerState* tickers, int& count, ManualAsset* accounts
   if (crc != restoreUpload.crc || !file.seek(0)) return fail("The temporary backup failed its integrity check.");
   time_t now = time(nullptr);
   if (now < NTP_SYNC_MIN_EPOCH) return fail("Wait for the device clock to synchronize before restoring.");
-  time_t earliest = parseCalendarDate("2000-01-01"), latest = historyDayEnd(now);
+  time_t earliest = parseCalendarDate("2000-01-01"), latest = historyDayEnd(parseCalendarDate("9999-12-31"));
   bool transactions = restoreUpload.kind == "transactions";
   int replaced = 0, imported = 0, valuations = 0;
   xSemaphoreTake(dataMutex, portMAX_DELAY);

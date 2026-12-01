@@ -65,6 +65,29 @@ struct Lot { time_t ts; float qty; float pricePLN; uint32_t id = 0; };
 enum ManualEntry { ManualLegacy, ManualOpening, ManualSavings, ManualContribution, ManualContributionValued, ManualValuation };
 struct ManualSnapshot { time_t ts; Money valuePLN; Money gainPLN; ManualEntry kind = ManualLegacy; };
 
+template<class Asset>
+ManualSnapshot manualBalanceAt(const Asset& asset, time_t cutoff) {
+  for (int i = asset.historyCount - 1; i >= 0; --i)
+    if (asset.history[i].ts <= cutoff) return asset.history[i];
+  if (!asset.historyCount) return {0, asset.valuePLN, asset.gainPLN};
+  return {0, 0, 0};
+}
+
+inline bool rebaseManualEntry(const ManualSnapshot& old, const ManualSnapshot& oldPrevious,
+                              const ManualSnapshot& previous, ManualSnapshot& next) {
+  if (old.kind == ManualLegacy || old.kind == ManualOpening) return false;
+  next = old;
+  if (old.kind == ManualSavings || old.kind == ManualContribution) {
+    next.valuePLN = Money::fromCents(previous.valuePLN.cents + old.valuePLN.cents - oldPrevious.valuePLN.cents);
+    next.gainPLN = Money::fromCents(previous.gainPLN.cents + old.gainPLN.cents - oldPrevious.gainPLN.cents);
+  } else {
+    const int64_t capitalDelta = (old.valuePLN.cents - old.gainPLN.cents)
+      - (oldPrevious.valuePLN.cents - oldPrevious.gainPLN.cents);
+    next.gainPLN = Money::fromCents(old.valuePLN.cents - (previous.valuePLN.cents - previous.gainPLN.cents + capitalDelta));
+  }
+  return std::isfinite(next.valuePLN) && std::isfinite(next.gainPLN) && next.valuePLN >= 0;
+}
+
 // Keep operations from the same day separately. Charts already use the last
 // balance of each day. The oldest retained row serves as a replay baseline.
 template<class Asset>
@@ -94,17 +117,8 @@ bool removeManualEntry(Asset& asset, int index) {
   ManualSnapshot previous = asset.history[index - 1];
   for (int i = index + 1; i < count; ++i) {
     const ManualSnapshot old = asset.history[i];
-    if (old.kind == ManualLegacy || old.kind == ManualOpening) return false;
-    const int64_t capitalDelta = (old.valuePLN.cents - old.gainPLN.cents)
-      - (oldPrevious.valuePLN.cents - oldPrevious.gainPLN.cents);
-    ManualSnapshot next = old;
-    if (old.kind == ManualSavings || old.kind == ManualContribution) {
-      next.valuePLN = Money::fromCents(previous.valuePLN.cents + old.valuePLN.cents - oldPrevious.valuePLN.cents);
-      next.gainPLN = Money::fromCents(previous.gainPLN.cents + old.gainPLN.cents - oldPrevious.gainPLN.cents);
-    } else {
-      next.gainPLN = Money::fromCents(old.valuePLN.cents - (previous.valuePLN.cents - previous.gainPLN.cents + capitalDelta));
-    }
-    if (!std::isfinite(next.valuePLN) || !std::isfinite(next.gainPLN) || next.valuePLN < 0) return false;
+    ManualSnapshot next;
+    if (!rebaseManualEntry(old, oldPrevious, previous, next)) return false;
     asset.history[i - 1] = next;
     previous = next;
     oldPrevious = old;
@@ -112,6 +126,28 @@ bool removeManualEntry(Asset& asset, int index) {
   --asset.historyCount;
   asset.valuePLN = previous.valuePLN;
   asset.gainPLN = previous.gainPLN;
+  return true;
+}
+
+// Insert before scheduled operations in a scratch copy, preserving their
+// cash flows and explicit valuations as the earlier balance changes.
+template<class Asset>
+bool insertManualEntry(Asset& asset, int index, ManualSnapshot entry) {
+  int count = asset.historyCount;
+  if (index == count) return appendManualEntry(asset, entry);
+  const int capacity = sizeof(asset.history) / sizeof(asset.history[0]);
+  if (index <= 0 || count == capacity) return false;
+  ManualSnapshot oldPrevious = asset.history[index - 1];
+  std::move_backward(asset.history + index, asset.history + count, asset.history + count + 1);
+  asset.history[index] = entry;
+  for (int i = index + 1; i <= count; ++i) {
+    ManualSnapshot old = asset.history[i];
+    if (!rebaseManualEntry(old, oldPrevious, asset.history[i - 1], asset.history[i])) return false;
+    oldPrevious = old;
+  }
+  asset.historyCount = count + 1;
+  asset.valuePLN = asset.history[count].valuePLN;
+  asset.gainPLN = asset.history[count].gainPLN;
   return true;
 }
 

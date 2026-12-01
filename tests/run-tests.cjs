@@ -98,7 +98,7 @@ console.log('PASS: native rendering of both pages and JavaScript syntax.');
 const stressHtml=render('tracker-stress');
 assert.equal([...stressHtml.matchAll(/aria-label='Edit transaction'|onclick='editLot\(this\)'/g)].length,60);
 assert.match(stressHtml,/<\/script><\/body><\/html>/);
-assert.equal([...stressHtml.matchAll(/<script>/g)].length,4);
+assert.equal([...stressHtml.matchAll(/<script>/g)].length,5);
 assert.doesNotMatch(firmware,/sendContent\(FPSTR\(/,'Flash assets must not be copied into a temporary RAM String');
 console.log('PASS: 60 transaction rows and all root scripts stream completely without a ledger-sized RAM chunk; saving stays disabled until initialization.');
 const historyScript=[...render('history').matchAll(/<script>([\s\S]*?)<\/script>/g)].find(m=>m[1].includes('function benchmarkCash('))[1];
@@ -173,7 +173,10 @@ async function browserTests(){
         await route.fulfill({status:liveOffline?503:200,contentType:'application/json',body:JSON.stringify(live)});return;
       }
       if(url.pathname==='/api/savings-entries'){
-        await route.fulfill({contentType:'application/json',body:JSON.stringify([[dates[0],10000,0,0],[dates[2],7617142,126277,2]])});return;
+        const entries=url.searchParams.get('id')==='0'
+          ?[[dates[0],4785925,145714,0],[dates[2],5200000,161023,0]]
+          :[[dates[0],201999,4595,0],[dates[2],276557,-1102,0]];
+        await route.fulfill({contentType:'application/json',body:JSON.stringify(entries)});return;
       }
       if(['/api/transactions','/api/savings-ppk'].includes(url.pathname)){
         await route.continue();return;
@@ -212,6 +215,10 @@ async function browserTests(){
     await page.locator('#manualRows a').first().click();
     await page.locator('#manualAction').selectOption('history');
     await page.locator('#manualLedgerRows button').waitFor();
+    const ledgerAmounts=async row=>(await page.locator('#manualLedgerRows tr').nth(row).locator('td').allTextContents())
+      .slice(2,4).map(amount=>amount.replace(/\s/g,''));
+    assert.deepEqual(await ledgerAmounts(0),['3987,66','153,09']);
+    assert.deepEqual(await ledgerAmounts(1),['—','—']);
     assert.equal(await page.locator('#manualAction').evaluate(select=>getComputedStyle(select).appearance),'none');
     await page.locator('#manualDialog').screenshot({path:path.join(output,'savings-history-desktop.png')});
     await page.setViewportSize({width:390,height:844});
@@ -222,11 +229,53 @@ async function browserTests(){
     await page.waitForFunction(()=>!document.getElementById('manualDialog').open);
     assert.equal(posts.at(-1).body.get('op'),'remove-entry');
     assert.equal(posts.at(-1).body.get('entry'),'1');
+    await page.locator('#manualRows [data-account-id="1"]').click();
+    await page.locator('#manualAction').selectOption('history');
+    await page.locator('#manualLedgerRows button').waitFor();
+    assert.deepEqual(await ledgerAmounts(0),['802,55','-56,97']);
+    await page.locator('#manualClose').click();
     assert.equal(await page.locator('[data-tracker-save]:disabled').count(),0);
+    await page.locator('#manualRows [data-account-id="0"]').click();
+    await page.locator('#manualDate').fill('2099-01-02');
+    await page.locator('#manualDeposit').fill('25');
+    assert.match(await page.locator('#manualPreview').textContent(),/Scheduled for 2099-01-02/);
+    await page.locator('#manualSubmit').click();
+    await page.waitForFunction(()=>!document.getElementById('manualDialog').open);
+    assert.equal(posts.at(-1).body.get('date'),'2099-01-02');
+    posts.pop(); // Keep the remaining deposit tests independent of the scheduled entry.
+    await page.locator('#txDate0').fill('2099-01-02');
+    await page.locator('#txFetch0').click();
+    assert.match(await page.locator('#txRowStatus0').textContent(),/Enter the price manually/);
+    assert.equal(await page.locator('#txDate0').evaluate(input=>input.checkValidity()),true);
+    await page.locator('#txDate0').fill('');
     const incomplete=await browser.newPage();
     await incomplete.setContent(render('tracker').split("<script type='application/json'")[0]);
     assert.equal(await incomplete.locator('[data-tracker-save]:disabled').count(),2,'An incomplete page must not submit an empty ticker list');
     await incomplete.close();
+    const navigation=await browser.newPage();
+    let trackerVisits=0,stalledHistory;
+    const historyStarted=new Promise(resolve=>{stalledHistory=resolve;});
+    await navigation.route('http://navigation.test/**',async route=>{
+      const {pathname}=new URL(route.request().url());
+      if(pathname==='/api/portfolio-position'){stalledHistory();return;}
+      if(pathname==='/api/live-prices'){await route.fulfill({status:503,contentType:'application/json',body:'{}'});return;}
+      if(pathname==='/portfolio'){await route.fulfill({contentType:'text/html',body:render('history')});return;}
+      if(pathname!=='/'){await route.fulfill({status:404,body:''});return;}
+      ++trackerVisits;
+      const full=render('tracker');
+      const body=trackerVisits===2
+        ?full.split("<script type='application/json' id='tracker-config'>")[0].replace(/<tr data-symbol=[\s\S]*?<\/tr>/g,'')
+        :full;
+      await route.fulfill({contentType:'text/html',body});
+    });
+    await navigation.goto('http://navigation.test/');
+    await navigation.locator('.page-tabs a[href="/portfolio"]').click();
+    await historyStarted;
+    await navigation.locator('.page-tabs a[href="/"]').click();
+    await navigation.waitForFunction(()=>document.documentElement.dataset.trackerReady==='true');
+    assert.equal(trackerVisits,3,'Recover once from a truncated Tracker response while Charts was loading');
+    assert.equal(await navigation.locator('#livePrices tr[data-symbol]').count(),2);
+    await navigation.close();
     async function checkLeftAlignedData(){
       const fields=await page.locator('th,td,.inp').evaluateAll(elements=>elements.map(element=>({
         tag:element.tagName,id:element.id,align:getComputedStyle(element).textAlign,direction:getComputedStyle(element).direction
@@ -323,6 +372,20 @@ async function browserTests(){
       return {delta:Math.abs(nameRange.getBoundingClientRect().top-amountRange.getBoundingClientRect().top),align:getComputedStyle(row.cells[1]).textAlign};
     });
     assert.ok(amountAlignment.delta<1);assert.equal(amountAlignment.align,'left');
+    async function checkAccountFocus(){
+      await page.keyboard.press('Tab');
+      const link=page.getByRole('link',{name:'PPK',exact:true});
+      await link.focus();
+      const ring=await link.evaluate(item=>{
+        const bounds=item.getBoundingClientRect(),clip=item.closest('.tbl-wrap').getBoundingClientRect();
+        const css=getComputedStyle(item),gap=parseFloat(css.outlineOffset)+parseFloat(css.outlineWidth);
+        return {visible:item.matches(':focus-visible')&&css.outlineStyle==='solid',
+          fits:bounds.left-gap>=clip.left&&bounds.right+gap<=clip.right
+            &&bounds.top-gap>=clip.top&&bounds.bottom+gap<=clip.bottom};
+      });
+      assert.deepEqual(ring,{visible:true,fits:true});
+    }
+    await checkAccountFocus();
     await checkLeftAlignedData();
     await page.locator('#manualAccounts').screenshot({path:path.join(output,'accounts-desktop.png')});
     assert.equal(await page.locator('[data-page]').count(),0);
@@ -407,6 +470,10 @@ async function browserTests(){
     assert.equal(posts.filter(p=>p.url==='/manual-action').at(-1).body.get('value'),'1194.93');
     await page.screenshot({path:path.join(output,'tracker-desktop.png'),fullPage:true});
     await page.setViewportSize({width:390,height:844});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+    for(const selector of ['#livePrices','#transactions','#holdings']){
+      assert.equal(await page.locator(selector+' .tbl-wrap').evaluate(box=>box.scrollWidth<=box.clientWidth),true,selector);
+    }
+    await checkAccountFocus();
     await checkBackupAlignment();
     assert.equal(await page.locator('#manualRows tr').first().locator('td').nth(1).evaluate(cell=>getComputedStyle(cell).textAlign),'left');
     await checkLeftAlignedData();
@@ -481,6 +548,7 @@ async function browserTests(){
     assert.equal(await page.locator('#benchmark-gain-heading').textContent(),'Period P&L · PLN');
     assert.deepEqual(await benchmarkRows(),[['15000,00','+3000,00','+25,00%','—'],['13090,91','+1090,91','+9,09%','+1909,09'],['13142,86','+1142,86','+9,52%','+1857,14']]);
     await checkLeftAlignedData();
+    assert.equal(await page.locator('.table-wrap').evaluateAll(tables=>tables.every(box=>box.scrollWidth<=box.clientWidth)),true);
     await page.locator('#benchmark-card').screenshot({path:path.join(output,'benchmarks-period-mobile.png')});
     await page.locator('#benchmark-card [data-range="180"]').click();
     assert.equal(await page.locator('.toolbar [data-range="180"]').getAttribute('aria-pressed'),'true');

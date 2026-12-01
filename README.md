@@ -97,6 +97,7 @@ Manual-investment interest/P&L is added to the **Holdings P&L** summary, but is 
 
 - Transactions are displayed newest first across all tickers, sorted by date only. Up to 60 latest transactions are shown overall, not eight per ticker. Display sorting preserves each transaction's original edit/delete ID and does not reorder saved ledgers
 - Log each buy (positive qty) or sell (negative qty) with its real date and price in PLN
+- Future-dated transactions appear as **Scheduled** and enter holdings and charts on their date in Warsaw time. Enter the PLN unit price manually for a future date
 - **+ Add Another** stages several transactions at once — fill in as many rows as you need, then save them all together instead of one save cycle per entry
 - **Fetch** button auto-fills the price field with that date's closing price, converted using the exchange rate from the *same day* (not today's rate)
 - Changing the ticker, date or manually entered price during a fetch discards the old response. Transaction IDs are stable across sorting, edits and deletions
@@ -117,7 +118,8 @@ Manual-investment interest/P&L is added to the **Holdings P&L** summary, but is 
 - Example: an existing PPK balance of **1194.93 PLN** with employee contributions of **669.42 PLN** and employer contributions of **502.07 PLN** is entered as **Opening balance: 1194.93**, **Previous net contributions: 1171.49**. If there were no other contributions, the resulting investment profit is **23.44 PLN**. Use the balance's actual valuation date
 - These are not Yahoo tickers and do not receive automatic quotes, percentage moves, or price alerts
 - A saved valuation is kept in that asset's history. The manual-series chart uses a step line, so it never pretends that interest accrued smoothly every day
-- Choose **Account name and type** in the dialog to rename or change type without losing history. **Remove account** requires confirmation and removes its history. New operations must be chronological; an entirely zero-valued placeholder may start on its first actual contribution date. Same-day operations update one daily chart point
+- Choose **History** in the account dialog to see changes and remove eligible entries. Future entries appear as **Scheduled** and affect balances on the selected day. A newer posted operation can be inserted before scheduled entries. Older posted operations keep their chronological order. Same-day operations update one daily chart point
+- **Account name and type** renames or changes the type while keeping history. **Remove account** requires confirmation and removes its history. An entirely zero-valued placeholder may start on its first actual contribution date
 - A stale-page/version check prevents a successful deposit from being applied again after a lost response; refresh and inspect the account before retrying an uncertain save
 - Balances, contributions and interest use integer grosze, including saved history. Inputs smaller than one grosz are rejected; market quantities retain their full float precision, including scientific notation for tiny crypto holdings
 - Calculated P&L appears in Total P&L and Charts; use **History JSON backup** to export every retained valuation
@@ -219,7 +221,7 @@ Install via Arduino Library Manager:
 
 The local WiFiManager 2.0.17 installation has a small ESP32 heap-debug fix, kept in `patches/wifimanager-2.0.17-heap-debug.patch`. It corrects unsigned printf formats, prevents truncating the largest free block to 16 bits, and guards the fragmentation calculation against division by zero and intermediate overflow. WiFi connection and portal behavior are unchanged. Arduino Library Manager updates may overwrite this local fix; if still needed, reapply the patch to `WiFiManager.cpp` in that library's directory. The host test runner checks the installed source (override its location with `WIFIMANAGER_SOURCE`).
 
-Board: **ESP32 Dev Module**, ESP32 Arduino core **3.x**, **4 MB flash**, partition scheme **Huge APP (3 MB No OTA)**. Tested locally with core 3.3.12. The default 1.25 MB application partition is too small. Start with an upload speed of **115200** if a faster upload fails.
+Board: **ESP32 Dev Module**, **4 MB flash**, partition scheme **Huge APP (3 MB No OTA)**. The firmware compiles with ESP32 Arduino core **4.0.0** and the TFT_eSPI setup below. The default 1.25 MB application partition is too small. Start with an upload speed of **115200** if a faster upload fails.
 
 For updates, leave **Erase All Flash Before Sketch Upload = Disabled** to preserve saved transactions, valuations and WiFi configuration. Download both JSON backups before changing partitions or erasing flash; the firmware does not automatically restore files stored on your computer.
 
@@ -233,7 +235,7 @@ Only a verified completely blank filesystem partition can be initialized automat
 
 ## TFT_eSPI Setup
 
-Copy `User_Setup.h` from the repo root into your TFT_eSPI library folder before compiling. This configures the correct pins for the CYD. The existing display and touchscreen configuration is unchanged.
+Copy `User_Setup.h` from the repo root into your TFT_eSPI library folder before compiling and after reinstalling the library. It configures the CYD pins and supplies the legacy `HSPI_HOST` name expected by TFT_eSPI 2.5.43 when compiling with ESP32 Arduino core 4.0.0. The mapping keeps the CYD on the ESP32's SPI2 peripheral.
 
 ## Validation and maintenance
 
@@ -263,7 +265,7 @@ For interaction tests, make Playwright available to Node and run `node tests/run
 
 Historical-fetch, mutation, storage and history-job tests compile the actual firmware implementation with the real ArduinoJson library and host fixtures. They cover lost responses, stale transactions, failed persistence/rename, CRC recovery, restart round-trips, maximum history, cent-exact arithmetic, tiny quantities, chunked streaming, delayed TLS packets, transport disconnects/timeouts, bounded historical gaps and FX-cache reuse. Set `ARDUINOJSON_INCLUDE` to its `src` folder if it is not installed in `Documents/Arduino/libraries/ArduinoJson/src`; these additional tests are skipped when the library is unavailable.
 
-Invalid dates/numbers, duplicate positions, future entries and overselling are rejected before saving. Editing or deleting a purchase is rejected if it would invalidate a later sale. Removing a ticker with saved transactions requires explicit confirmation. Partial transaction-save failures retain unsaved rows and do not retry successful ones.
+Invalid dates/numbers, duplicate positions and overselling are rejected before saving. Editing or deleting a purchase is rejected if it would invalidate a later sale, including a scheduled one. Removing a ticker with saved transactions requires explicit confirmation. Partial transaction-save failures retain unsaved rows and do not retry successful ones.
 
 Limits: eight market positions, four manual positions, 60 transactions per ticker and 60 dated valuations per manual position. Manual history keeps the newest 60 valuations; export a backup before its oldest entry ages out. History is sampled, not a tick-by-tick record. Corporate actions and cash dividends are not automatically accounted for; check affected positions against broker statements.
 

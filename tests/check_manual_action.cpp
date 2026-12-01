@@ -63,7 +63,12 @@ int main(){
   request({{"op","edit"},{"id","0"},{"version",manualVersion(manualAssets[0])},{"name","PPK"},{"kind","savings"}});
   assert(!result&&manualAssets[0].name=="Renamed Toyota");
   request({{"op","savings"},{"id","0"},{"version",manualVersion(manualAssets[0])},{"date","2099-01-02"},{"deposit","5"},{"interest","0"}});
-  assert(!result);
+  assert(result&&manualAssets[0].valuePLN.cents==8117642);
+  assert(manualBalanceAt(manualAssets[0],parseCalendarDate("2099-01-01")).valuePLN.cents==8117142);
+  request({{"op","savings"},{"id","0"},{"version",manualVersion(manualAssets[0])},{"date","2099-01-01"},{"deposit","100"},{"interest","2.50"}});
+  assert(result&&manualAssets[0].valuePLN.cents==8127892);
+  auto intermediate=manualBalanceAt(manualAssets[0],parseCalendarDate("2099-01-01"));
+  assert(intermediate.valuePLN.cents==8127392&&intermediate.gainPLN.cents==126527);
   request({{"op","delete"},{"id","0"},{"version",original}});assert(!result&&manualCount==2);
   request({{"op","delete"},{"id","0"},{"version",manualVersion(manualAssets[0])}});
   assert(result&&manualCount==1&&manualAssets[0].name=="PPK"&&manualAssets[0].ppk&&manualAssets[0].historyCount==3);

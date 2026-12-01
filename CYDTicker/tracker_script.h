@@ -47,7 +47,16 @@ el('settingsClose').onclick=function(){el('settingsDialog').close();};
           if(Number.isFinite(quote.pct)&&quote.pct!==0)row.cells[2].prepend(quote.pct>0?'▲ ':'▼ ');
           row.cells[3].textContent=number(quote.value);signed(row.cells[4],quote.periodPL);
         }
-        if(holding)signed(holding.cells[3],quote.holdingPL);
+        if(holding){
+          if(Number.isFinite(quote.qty))holding.cells[1].textContent=quote.qty.toFixed(4);
+          if('qty' in quote)holding.cells[2].textContent=number(quote.averageCost);
+          signed(holding.cells[3],quote.holdingPL);
+        }
+      }
+      if(Array.isArray(data.accounts))document.dispatchEvent(new CustomEvent('account-balances',{detail:data.accounts}));
+      if(Number.isFinite(data.dayEnd)){
+        const today=manualToday(new Date(data.dayEnd*1000));
+        document.querySelectorAll('[data-scheduled-date]').forEach(label=>{if(label.dataset.scheduledDate<=today)label.remove();});
       }
       if(el('liveTotals')){
         el('liveTotals').hidden=!data.missing&&data.totalValue<=0;
@@ -102,15 +111,20 @@ el('cfgform').addEventListener('submit',function(event){
 });renderTickers();
 var ranges=[['1d','1D'],['5d','5D'],['1mo','1M'],['3mo','3M'],['6mo','6M'],['ytd','YTD'],['1y','1Y'],['3y','3Y'],['max','MAX']];
 ranges.forEach(function(r){var b=document.createElement('button');b.type='button';b.className='rb'+(r[0]===config.range?' ra':'');b.textContent=r[1];b.setAttribute('aria-pressed',String(r[0]===config.range));b.onclick=function(){el('ri').value=r[0];el('rg').querySelectorAll('button').forEach(function(other){var active=other===b;other.classList.toggle('ra',active);other.setAttribute('aria-pressed',String(active));});};el('rg').appendChild(b);});
-function manualToday(){var parts={};new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Warsaw',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date()).forEach(function(p){parts[p.type]=p.value;});return parts.year+'-'+parts.month+'-'+parts.day;}
+function manualToday(date=new Date()){var parts={};new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Warsaw',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(date).forEach(function(p){parts[p.type]=p.value;});return parts.year+'-'+parts.month+'-'+parts.day;}
 function addTxRow(focus){
   var idx=txSeq++,wrap=document.createElement('div');wrap.innerHTML=el('txRowTpl').innerHTML.split('__IDX__').join(idx);var group=wrap.firstElementChild;
-  el('txRows').appendChild(group);group.querySelectorAll('[type=date]').forEach(function(input){input.max=manualToday();});updateRemoveButtons();if(focus!==false)el('txSym'+idx).focus();return idx;
+  el('txRows').appendChild(group);
+  el('txDate'+idx).addEventListener('change',function(){
+    el('txRowStatus'+idx).textContent=this.value>manualToday()?'Scheduled. Enter the price manually.':'';
+  });
+  updateRemoveButtons();if(focus!==false)el('txSym'+idx).focus();return idx;
 }
 function removeTxRow(idx){if(savingTransactions)return;var row=document.querySelector('.trow-group[data-idx="'+idx+'"]');if(row)row.remove();if(!el('txRows').children.length)addTxRow(false);updateRemoveButtons();}
 function updateRemoveButtons(){var groups=el('txRows').querySelectorAll('.trow-group');groups.forEach(function(g){el('txRmBtn'+g.dataset.idx).hidden=groups.length<=1;});}
 async function fetchHistPrice(idx){
   var date=el('txDate'+idx),status=el('txRowStatus'+idx),button=el('txFetch'+idx);if(!date.value||!date.reportValidity()){status.textContent='Pick a valid date first.';return;}
+  if(date.value>manualToday()){status.textContent='Scheduled. Enter the price manually.';return;}
   var symbol=el('txSym'+idx).value,day=date.value,price=el('txPrice'+idx),originalPrice=price.value;
   status.textContent='Fetching…';button.disabled=true;
   try{var result=await requestJson('/api/histprice?lt='+encodeURIComponent(symbol)+'&ld='+encodeURIComponent(day)),response=result.response,data=result.data;if(!response.ok||!data.ok||!Number.isFinite(data.pricePLN))throw new Error();if(!price.isConnected||savingTransactions)return;if(el('txSym'+idx).value!==symbol||date.value!==day||price.value!==originalPrice){status.textContent='Inputs changed; old quote was discarded. Fetch again if needed.';return;}price.value=data.pricePLN.toFixed(4);status.textContent='Loaded closing price. Check it against your broker statement.';}
@@ -156,6 +170,13 @@ async function deleteLot(button){
   catch(error){el('fetchStatus').textContent=error.message+' Refresh and check the list if the response was lost.';setSaving(false);}
 }
 addTxRow(false);
-document.querySelectorAll('[data-tracker-save]').forEach(function(button){button.disabled=false;});
+const trackerReady=!document.querySelector('[data-incomplete]')
+  && document.querySelectorAll('#livePrices tr[data-symbol]').length===config.tickers.length
+  && document.querySelectorAll('#holdingRows tr[data-symbol]').length===config.tickers.length
+  && document.querySelectorAll('#manualRows [data-account-id]').length===(config.manual||[]).length;
+if(trackerReady){
+  document.querySelectorAll('[data-tracker-save]').forEach(function(button){button.disabled=false;});
+  document.documentElement.dataset.trackerReady='true';
+}
 </script></body></html>
 )SCRIPT";

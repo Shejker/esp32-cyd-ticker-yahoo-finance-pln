@@ -23,6 +23,14 @@ header{margin:18px 0}h1{font-size:22px;margin:0 0 8px}p{color:var(--muted);line-
 .legend{display:flex;flex-wrap:wrap;gap:7px;margin:16px 0 8px}.legend button{padding:6px 9px;display:flex;align-items:center;gap:7px}.legend button.off{opacity:.45}.swatch{height:9px;width:9px;border-radius:50%;display:inline-block}.chart{position:relative;height:310px;margin-top:12px}canvas{width:100%;height:100%;display:block;touch-action:pan-y}
 .tooltip{position:absolute;pointer-events:none;display:none;top:10px;right:12px;background:var(--panel);border:1px solid var(--border);box-shadow:0 8px 30px #0003;border-radius:9px;padding:10px;font-size:11px;max-width:260px;z-index:1}.tooltip-row{display:flex;justify-content:space-between;gap:16px;margin-top:5px}.tooltip time{color:var(--muted)}.empty{padding:80px 16px;text-align:center;color:var(--muted)}
 .table-wrap{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:12px;font-variant-numeric:tabular-nums}th,td{padding:12px 8px;border-bottom:1px solid var(--border);text-align:left;white-space:nowrap}th{font-size:10px;color:var(--muted);font-weight:600}td button{border:0;padding:0;font-weight:600;display:flex;align-items:center;gap:8px}
+@media(max-width:480px){
+  .table-wrap :is(table,tbody){display:block}
+  .table-wrap thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  .table-wrap tbody tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px 10px;padding:8px 0;border-bottom:1px solid var(--border)}
+  .table-wrap td{border:0;padding:0;white-space:normal;overflow-wrap:anywhere;min-width:0}
+  .table-wrap td:first-child{grid-column:1/-1}
+  .table-wrap td[data-label]::before{content:attr(data-label);display:block;font-size:10px;color:var(--muted);margin-bottom:3px}
+}
 .note{margin-top:18px;font-size:12px}#details{font-size:11px}.subtitle{font-size:12px}
 .price-age{display:block;font-size:10px;font-weight:normal;color:var(--muted);margin-top:3px;line-height:1.4}
 #benchmark-card .chart-head{flex-wrap:wrap;align-items:center}#benchmark-card .chart-head>div:first-child{flex:1 1 300px}#benchmark-card .periods{flex:0 0 auto}
@@ -154,7 +162,7 @@ function renderLegend(){
 function renderTable(){
  el('breakdown').replaceChildren();
  positions.forEach(function(p){var q=lastPoint(p),tr=document.createElement('tr'),name=document.createElement('td'),b=document.createElement('button'),dot=document.createElement('span');dot.className='swatch';dot.style.background=p.color;b.appendChild(dot);b.appendChild(document.createTextNode(p.name));b.onclick=function(){state.mode='single';state.single=p.id;render();window.scrollTo({top:0,behavior:'smooth'});};name.appendChild(b);tr.appendChild(name);
- [q?fmt(q[1]):'—',q?signed(q[2]):'—',q&&finite(q[1])&&finite(q[2])?fmt(q[1]-q[2]):'—',p.data&&p.data.start?dateFmt.format(new Date(day(p.data.start))):'—'].forEach(function(v,i){var td=document.createElement('td');td.textContent=v;if(i===1&&q)gainClass(td,q[2]);tr.appendChild(td);});el('breakdown').appendChild(tr);});
+ [q?fmt(q[1]):'—',q?signed(q[2]):'—',q&&finite(q[1])&&finite(q[2])?fmt(q[1]-q[2]):'—',p.data&&p.data.start?dateFmt.format(new Date(day(p.data.start))):'—'].forEach(function(v,i){var td=document.createElement('td');td.dataset.label=['Value · PLN','P&L · PLN','Net Cash · PLN','History From'][i];td.textContent=v;if(i===1&&q)gainClass(td,q[2]);tr.appendChild(td);});el('breakdown').appendChild(tr);});
 }
 function renderBenchmarks(){
  var tickers=positions.filter(function(p){return p.kind==='ticker';}),ends=[];
@@ -173,7 +181,7 @@ function renderBenchmarks(){
  var rows=[{name:'My Tickers',symbol:'Savings & PPK excluded',result:portfolio}];
  benchmarks.forEach(function(b){var result=null;b.failed=false;if(b.data&&opening){try{result=limited?simulateBenchmarkPeriod(cashFlows,b.data.points,from,until,opening.value):simulateBenchmark(cashFlows,b.data.points,until);}catch(error){b.failed=true;errors.push(b.name+': '+error.message);}}else if(b.error)errors.push(b.name+': '+b.error);rows.push({name:b.name,symbol:b.symbol,result:result});});
  rows.forEach(function(row,i){var tr=document.createElement('tr'),label=document.createElement('td'),name=document.createElement('strong'),symbol=document.createElement('small');name.textContent=row.name;symbol.textContent=row.symbol;label.append(name,symbol);tr.appendChild(label);var r=row.result,lead=i>0&&r&&portfolio?portfolio.gain-r.gain:null;
-  [r?fmt(r.value):'—',r?signed(r.gain):'—',r&&finite(r.returnPct)?signed(r.returnPct)+'%':'—',finite(lead)?signed(lead):'—'].forEach(function(value,k){var cell=document.createElement('td');cell.textContent=value;if(k===1&&r)gainClass(cell,r.gain);if(k===2&&r)gainClass(cell,r.returnPct);if(k===3)gainClass(cell,lead);tr.appendChild(cell);});el('benchmarks').appendChild(tr);
+  [r?fmt(r.value):'—',r?signed(r.gain):'—',r&&finite(r.returnPct)?signed(r.returnPct)+'%':'—',finite(lead)?signed(lead):'—'].forEach(function(value,k){var cell=document.createElement('td');cell.dataset.label=['Value · PLN','P&L · PLN','Return · %','Portfolio Lead · PLN'][k];cell.textContent=value;if(k===1&&r)gainClass(cell,r.gain);if(k===2&&r)gainClass(cell,r.returnPct);if(k===3)gainClass(cell,lead);tr.appendChild(cell);});el('benchmarks').appendChild(tr);
  });
  var weekly=benchmarks.some(function(b){return b.data&&b.data.weekly;});
  el('benchmark-status').textContent=benchmarkBusy?'Loading benchmark prices…':errors.length?errors.join(' '):benchmarks.some(function(b){return !b.data;})?'Waiting for benchmark prices…':'Same cash flows compared in PLN.';

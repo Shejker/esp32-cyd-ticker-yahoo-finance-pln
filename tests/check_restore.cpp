@@ -78,7 +78,7 @@ int main(){
   summary=preview(exportedSavings,"savings-ppk");assert(summary["ok"]&&summary["valuations"]==1);
   commit(summary,"restore-roundtrip-ppk");assert(reply()["ok"]&&manualAssets[0].valuePLN.cents==123456789&&manualAssets[0].gainPLN.cents==126277&&tickerData[0].lotCount==2);
   uint32_t revision=persistentStore.revision();
-  for(const std::string& invalid:{std::string("{}"),std::string("[{},]"),std::string("["),std::string("[] trailing"),std::string("[42]"),std::string("[{\"symbol\":\"BTC-USD\",\"date\":\"2026-01-01\",\"qty\":-1,\"pricePLN\":1}]"),std::string("[{\"symbol\":\"BTC-USD\",\"date\":\"2026-02-30\",\"qty\":1,\"pricePLN\":1}]"),std::string("[{\"symbol\":\"BTC-USD\",\"date\":\"2099-01-01\",\"qty\":1,\"pricePLN\":1}]")}){
+  for(const std::string& invalid:{std::string("{}"),std::string("[{},]"),std::string("["),std::string("[] trailing"),std::string("[42]"),std::string("[{\"symbol\":\"BTC-USD\",\"date\":\"2026-01-01\",\"qty\":-1,\"pricePLN\":1}]"),std::string("[{\"symbol\":\"BTC-USD\",\"date\":\"2026-02-30\",\"qty\":1,\"pricePLN\":1}]"),std::string("[{\"symbol\":\"BTC-USD\",\"date\":\"2099-13-01\",\"qty\":1,\"pricePLN\":1}]")}){
     assert(!preview(invalid)["ok"]);assert(persistentStore.revision()==revision&&tickerData[0].lotCount==2&&manualAssets[0].valuePLN.cents==123456789);
   }
   for(const char* qty:{"\"1\"","\"N:1\"","true","null","01","1.","1e","1e999","1e-999","0","-0"}){
@@ -108,7 +108,7 @@ int main(){
     for(int k=0;k<MAX_LOTS;++k)tickerData[i].lots[k]={parseCalendarDate("2026-01-01")+k*86400,1e-10f,326656.44f,nextLotId++};refreshHoldings(tickerData[i]);}
   for(int i=0;i<manualCount;++i){manualAssets[i]=ManualAsset{};manualAssets[i].name="Savings "+String(i);
     for(int k=0;k<MAX_MANUAL_SNAPSHOTS;++k)
-      assert(appendManualEntry(manualAssets[i],{parseCalendarDate("2026-01-01")+(k/2)*86400,
+      assert(appendManualEntry(manualAssets[i],{parseCalendarDate("2099-01-01")+(k/2)*86400,
         Money::fromCents(123456789+k),Money::fromCents(126277+k),k?ManualValuation:ManualOpening}));}
   assert(savePrefs());handleApiTransactions();exportedTransactions=server.html;assert(exportedTransactions.size()<MAX_BACKUP_BYTES);
   summary=preview(exportedTransactions);assert(summary["ok"]&&summary["count"]==480);commit(summary,"restore-max-tx00001");assert(reply()["ok"]&&loadPersistentState()&&tickerData[7].lotCount==60);

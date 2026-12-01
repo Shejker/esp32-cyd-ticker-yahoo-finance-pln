@@ -375,6 +375,15 @@
 // then uncomment the following line:
 #define USE_HSPI_PORT
 
+// TFT_eSPI 2.5.43 still uses the legacy DMA host name. On the original
+// ESP32, HSPI is SPI2 in ESP-IDF, even though Arduino also has a VSPI bus.
+#if defined(CONFIG_IDF_TARGET_ESP32) && defined(ESP_ARDUINO_VERSION_MAJOR) && ESP_ARDUINO_VERSION_MAJOR >= 4
+  #include <driver/spi_master.h>
+  #ifndef HSPI_HOST
+    #define HSPI_HOST SPI2_HOST
+  #endif
+#endif
+
 // Comment out the following #define if "SPI Transactions" do not need to be
 // supported. When commented out the code size will be smaller and sketches will
 // run slightly faster, so leave it commented out unless you need it!

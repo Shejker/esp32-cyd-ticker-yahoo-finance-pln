@@ -47,9 +47,9 @@ static const char SAVINGS_DIALOG[] PROGMEM = R"HTML(
 <label for="manualValue">Current Account Value PLN</label><input class="inp" id="manualValue" name="value" type="number" min="0" step="0.01">
 <p id="manualValuationHint" class="hint"></p>
 </div>
-<div id="manualDateGroup"><label for="manualDate">Operation / Valuation Date</label><input class="inp" id="manualDate" name="date" type="date" required><p class="hint">Record operations chronologically. Same-day updates create one daily chart point.</p></div>
+<div id="manualDateGroup"><label for="manualDate">Operation / Valuation Date</label><input class="inp" id="manualDate" name="date" type="date" required><p class="hint">Future entries affect balances on the selected day. Same-day updates create one daily chart point.</p></div>
 <div id="manualLedger" hidden>
-<p class="hint">Older entries show the saved balance for the whole day. The oldest entry is the starting balance.</p>
+<p class="hint">Older entries show the net change since the previous saved balance. The oldest entry is the starting balance.</p>
 <div class="tbl-wrap"><table><thead><tr><th>Date</th><th>Entry</th><th>Cash Flow PLN</th><th>P&amp;L Change PLN</th><th>Balance PLN</th><th></th></tr></thead><tbody id="manualLedgerRows"></tbody></table></div>
 <button type="button" class="addbtn" id="manualLedgerRetry" hidden>Retry</button>
 </div>
@@ -66,7 +66,21 @@ static const char SAVINGS_SCRIPT[] PROGMEM = R"SCRIPT(
 var cfg=JSON.parse(document.getElementById('tracker-config').textContent),accounts=cfg.manual||[];
 var el=function(id){return document.getElementById(id);},current=null,operation='',busy=false,savingsName='';
 var money=new Intl.NumberFormat('pl-PL',{minimumFractionDigits:2,maximumFractionDigits:2});
-function dateToday(){var parts={};new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Warsaw',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date()).forEach(function(p){parts[p.type]=p.value;});return parts.year+'-'+parts.month+'-'+parts.day;}
+var accountDate=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Warsaw',year:'numeric',month:'2-digit',day:'2-digit'});
+function dateToday(date=new Date()){var parts={};accountDate.formatToParts(date).forEach(function(p){parts[p.type]=p.value;});return parts.year+'-'+parts.month+'-'+parts.day;}
+document.addEventListener('account-balances',function(event){
+ for(const balance of event.detail){
+  const account=accounts.find(a=>a.id===balance.id),link=document.querySelector('[data-account-id="'+balance.id+'"]');
+  if(!account||!link)continue;
+  account.value=balance.value;account.gain=balance.gain;
+  const cells=link.closest('tr').cells;
+  cells[1].textContent=balance.value.toFixed(2);
+  cells[2].textContent=(balance.value-balance.gain).toFixed(2);
+  cells[3].textContent=(balance.gain>=0?'+':'')+balance.gain.toFixed(2);
+  cells[3].classList.toggle('pl-pos',balance.gain>=0);cells[3].classList.toggle('pl-neg',balance.gain<0);
+  link.nextElementSibling.textContent=(account.kind==='ppk'?'PPK':'Savings')+' · '+(balance.ts?dateToday(new Date(balance.ts*1000)):'—');
+ }
+});
 function showGroup(id,show){var group=el(id);group.hidden=!show;group.querySelectorAll('input,select').forEach(function(input){input.disabled=!show;});}
 function syncName(){
  var automatic=operation==='create'&&el('manualKind').value==='ppk',input=el('manualName');
@@ -86,11 +100,13 @@ async function loadLedger(){
   if(!result.response.ok||!Array.isArray(result.data))throw new Error(result.data.error||'Could not load history.');
   var entries=result.data, labels=['Saved Daily Balance','Opening Balance','Deposit / Interest','PPK Contributions','PPK Contributions & Valuation','Valuation'];
   el('manualStatus').textContent=entries.length?'':'No saved entries.';
+  const today=dateToday();
   for(var i=entries.length-1;i>=0;--i){
    var entry=entries[i],prev=entries[i-1],kind=entry[3],date=ledgerDate.format(new Date(entry[0]*1000));
    var flow=prev?(entry[1]-entry[2]-prev[1]+prev[2])/100:0,pnl=prev?(entry[2]-prev[2])/100:0;
    var row=rows.insertRow();
-   [date,labels[kind]||(labels[0]),prev&&kind?money.format(flow):'—',prev&&kind?money.format(pnl):'—',money.format(entry[1]/100)].forEach(function(value){row.insertCell().textContent=value;});
+   var label=(labels[kind]||labels[0])+(dateToday(new Date(entry[0]*1000))>today?' · Scheduled':'');
+   [date,label,prev?money.format(flow):'—',prev?money.format(pnl):'—',money.format(entry[1]/100)].forEach(function(value){row.insertCell().textContent=value;});
    var cell=row.insertCell();
    if(cfg.storageWritable!==false&&i>0&&(kind!==0||i===entries.length-1)){
     var button=document.createElement('button');button.type='button';button.className='dellink';button.textContent='×';button.dataset.entry=i;button.dataset.legacy=String(kind===0);
@@ -108,6 +124,9 @@ el('manualLedgerRows').onclick=function(event){
  send(new URLSearchParams({op:'remove-entry',id:current.id,version:current.version,entry:button.dataset.entry,format:'json'}),button);
 };
 function preview(){
+ if(!el('manualDate').disabled&&el('manualDate').value>dateToday()){
+  el('manualPreview').textContent='Scheduled for '+el('manualDate').value+'. The current balance stays as shown above.';return;
+ }
  var value=current?current.value:0,gain=current?current.gain:0,capital=value-gain;
  if(operation==='valuation'&&current&&current.kind==='ppk'&&value===0&&gain===0){el('manualPreview').textContent='Record PPK contributions first using Contributions. Then update the valuation to calculate fund performance.';return;}
  if(operation==='create'){value=number('manualOpeningValue');capital=number('manualCapital');gain=value-capital;}
@@ -118,7 +137,7 @@ function preview(){
 }
 function open(op,id,alreadyOpen){
  if(busy)return;++ledgerRequest;operation=op;current=accounts.find(function(a){return a.id===id;})||null;
- el('manualActionForm').reset();el('manualStatus').textContent='';el('manualDate').value=dateToday();el('manualDate').max=dateToday();
+ el('manualActionForm').reset();el('manualStatus').textContent='';el('manualDate').value=dateToday();
  var title={create:'Add Savings / PPK',edit:'Account Name and Type',savings:'Deposit / Interest','ppk-deposit':'New PPK Contributions',valuation:current&&current.kind==='ppk'?'Update Valuation':'Update Balance',history:'History',delete:'Remove Account'};
  var actions=el('manualAction');actions.replaceChildren();
  if(current){[current.kind==='ppk'?'ppk-deposit':'savings','valuation','history','edit','delete'].forEach(function(action){actions.add(new Option(title[action],action));});actions.value=op;}
@@ -157,7 +176,7 @@ el('manualActionForm').addEventListener('submit',function(event){
  if(operation==='delete'&&!confirm('Remove '+current.name+' and its history?'))return;
  if(operation==='create'){body.set('value',body.get('openingValue'));if(el('manualKind').value==='ppk')body.set('name','PPK');}
  if(operation==='create'&&el('manualKind').value==='ppk'&&number('manualOpeningValue')>0&&number('manualCapital')===0){el('manualStatus').textContent='For an existing PPK account, enter total previous contributions too.';return;}
- if(operation==='valuation'&&current.kind==='ppk'&&current.value===0&&current.gain===0&&number('manualValue')>0){el('manualStatus').textContent='Record PPK contributions first so they are not counted as profit.';return;}
+ if(operation==='valuation'&&current.kind==='ppk'&&current.value===0&&current.gain===0&&number('manualValue')>0&&!(current.scheduled&&el('manualDate').value>dateToday())){el('manualStatus').textContent='Record PPK contributions first so they are not counted as profit.';return;}
  if(operation==='savings'&&number('manualDeposit')===0&&number('manualInterest')===0){el('manualStatus').textContent='Enter a deposit or new interest.';return;}
  if(operation==='ppk-deposit'&&number('manualEmployee')+number('manualEmployer')+number('manualState')===0){el('manualStatus').textContent='Enter new contributions. To update only the account value, use Update valuation.';return;}
  send(body,el('manualSubmit'));

@@ -81,6 +81,12 @@ int main(){
   assert(tickerCount==1&&tickerData[0].lots[0].qty==1e-10f&&manualCount==2);
   assert(manualAssets[0].valuePLN.cents==123456789&&manualAssets[0].gainPLN.cents==126277&&manualAssets[1].ppk&&manualAssets[1].valuePLN.cents==119493);
   assert(savePrefs()&&prefs.data==originalNvs);assert(loadPersistentState()&&manualAssets[0].valuePLN.cents==123456789);
+  add("request-future-001","4","2099-01-03");
+  assert(result&&tickerData[0].lotCount==2&&tickerData[0].holdings==1e-10f);
+  assert(loadPersistentState()&&tickerData[0].lotCount==2&&tickerData[0].holdings==1e-10f);
+  float quantity;double cost,realized;
+  calculateLedger(tickerData[0].lots,tickerData[0].lotCount,parseCalendarDate("2099-01-03"),quantity,cost,realized);
+  assert(quantity==4&&std::abs(cost-4000)<.001);
   // Full advertised capacity goes through the real serializer and reader.
   tickerCount=MAX_TICKERS;manualCount=MAX_MANUAL_ASSETS;
   for(int i=0;i<tickerCount;++i){tickerData[i]=TickerState{};tickerData[i].sym="TEST"+String(i);tickerData[i].lotCount=MAX_LOTS;

@@ -323,7 +323,7 @@ void deleteLot(int i, int idx) {
 
 void computeCostBasis(const TickerState& ticker, float& qty, double& cost) {
   double realized;
-  calculateLedger(ticker.lots, ticker.lotCount, std::numeric_limits<time_t>::max(), qty, cost, realized);
+  calculateLedger(ticker.lots, ticker.lotCount, historyDayEnd(time(nullptr)), qty, cost, realized);
 }
 
 // Recompute t.holdings from its lots. Caller must hold dataMutex.
@@ -365,13 +365,15 @@ bool computePeriodPL(int i, double &v, double &p) {
 
 double manualValuePLN() {
   double total = 0;
-  for (int i = 0; i < manualCount; i++) total += manualAssets[i].valuePLN;
+  const time_t cutoff = historyDayEnd(time(nullptr));
+  for (int i = 0; i < manualCount; i++) total += manualBalanceAt(manualAssets[i], cutoff).valuePLN;
   return total;
 }
 
 double manualGainPLN() {
   double total = 0;
-  for (int i = 0; i < manualCount; i++) total += manualAssets[i].gainPLN;
+  const time_t cutoff = historyDayEnd(time(nullptr));
+  for (int i = 0; i < manualCount; i++) total += manualBalanceAt(manualAssets[i], cutoff).gainPLN;
   return total;
 }
 
@@ -1666,20 +1668,23 @@ void handlePortfolio() {
   JsonDocument doc;
   JsonArray positions = doc["positions"].to<JsonArray>();
   bool dark;
+  const time_t cutoff = historyDayEnd(time(nullptr));
   xSemaphoreTake(dataMutex, portMAX_DELAY);
   dark = cfg.darkMode;
   for (int i = 0; i < tickerCount; i++) {
-    if (tickerData[i].lotCount == 0) continue;
+    if (tickerData[i].lotCount == 0 || tickerData[i].lots[0].ts > cutoff) continue;
     JsonObject position = positions.add<JsonObject>();
     position["name"] = tickerData[i].sym;
     position["kind"] = "ticker";
     for (int k = 0; k < tickerData[i].lotCount; ++k) {
       const Lot& lot = tickerData[i].lots[k];
+      if (lot.ts > cutoff) break;
       JsonArray flow = doc["cashFlows"].add<JsonArray>();
       flow.add((int64_t)lot.ts); flow.add((double)lot.qty * lot.pricePLN);
     }
   }
   for (int i = 0; i < manualCount; i++) {
+    if (manualAssets[i].historyCount && manualAssets[i].history[0].ts > cutoff) continue;
     JsonObject position = positions.add<JsonObject>();
     position["name"] = manualAssets[i].name;
     position["kind"] = "manual";
@@ -1709,13 +1714,14 @@ void handleRoot() {
     String name, version;
     Money valuePLN, gainPLN;
     bool ppk;
-    time_t last;
+    time_t last, lastScheduled;
   } localManual[MAX_MANUAL_ASSETS]{};
   std::unique_ptr<TickerState[]> localData(new (std::nothrow) TickerState[MAX_TICKERS]{});
   if (!localData) {
     server.send(503, "text/plain; charset=utf-8", "The tracker is busy. Please reload shortly.");
     return;
   }
+  const time_t cutoff = historyDayEnd(time(nullptr));
   xSemaphoreTake(dataMutex, portMAX_DELAY);
   ExRate localRates[MAX_EXCHANGE_RATES];
   int localRateCount = rateCount;
@@ -1730,8 +1736,9 @@ void handleRoot() {
   }
   for (int i = 0; i < localManualCount; i++) {
     const auto& account = manualAssets[i];
-    localManual[i] = {account.name, manualVersion(account), account.valuePLN, account.gainPLN,
-      account.ppk, account.historyCount ? account.history[account.historyCount - 1].ts : 0};
+    const auto current = manualBalanceAt(account, cutoff);
+    localManual[i] = {account.name, manualVersion(account), current.valuePLN, current.gainPLN,
+      account.ppk, current.ts, account.historyCount ? account.history[account.historyCount - 1].ts : 0};
   }
   if (localCfg.portfolioMode) sortByValuePLN(localData.get(), localCount);
   xSemaphoreGive(dataMutex);
@@ -1776,7 +1783,7 @@ void handleRoot() {
       ? (localData[i].quote.pct > 0.0f ? "&#9650;"
          : localData[i].quote.pct < 0.0f ? "&#9660;" : "&mdash;") : "";
 
-    String valStr = "", plStr = "", plClr = clr;
+    String valStr = "&mdash;", plStr = "&mdash;", plClr = "inherit";
     double v, p;
     if (computePeriodPLFor(localData[i], v, p, rate)) {
       totalVal += v; totalPL += p;
@@ -1787,22 +1794,19 @@ void handleRoot() {
 
     rows += "<tr data-symbol='" + htmlEscape(rawSym) + "'>"
       + String("<td>") + symLink + "</td>"
-      + "<td class='tnowrap' style='font-weight:700'>" + price + "</td>"
-      + "<td class='chg' style='color:" + clr + "'>" + arrow + " " + pct + "</td>"
-      + "<td class='tnowrap'>" + valStr + "</td>"
-      + "<td class='tnowrap' style='color:" + plClr + "'>" + plStr + "</td>"
+      + "<td data-label='Price' class='tnowrap' style='font-weight:700'>" + price + "</td>"
+      + "<td data-label='Change " + rangeLabel(localCfg.chartRange) + "' class='chg' style='color:" + clr + "'>" + arrow + " " + pct + "</td>"
+      + "<td data-label='Value' class='tnowrap'>" + valStr + "</td>"
+      + "<td data-label='P&amp;L " + rangeLabel(localCfg.chartRange) + "' class='tnowrap' style='color:" + plClr + "'>" + plStr + "</td>"
       + "</tr>";
   }
 
   double manualVal = 0, manualGain = 0;
   String manualRows = "";
-  char todayBuf[11] = "";
-  time_t now = time(nullptr); struct tm todayTm; localtime_r(&now, &todayTm);
-  strftime(todayBuf, sizeof(todayBuf), "%Y-%m-%d", &todayTm);
   for (int i = 0; i < localManualCount; i++) {
     manualVal += localManual[i].valuePLN;
     manualGain += localManual[i].gainPLN;
-    String snapDate = String(todayBuf);
+    String snapDate = "—";
     if (localManual[i].last > 0) {
       struct tm snapTm; time_t ts = localManual[i].last;
       localtime_r(&ts, &snapTm); char snapBuf[11]; strftime(snapBuf, sizeof(snapBuf), "%Y-%m-%d", &snapTm);
@@ -1815,6 +1819,7 @@ void handleRoot() {
     account["kind"] = localManual[i].ppk ? "ppk" : "savings";
     account["value"] = localManual[i].valuePLN; account["gain"] = localManual[i].gainPLN;
     account["version"] = localManual[i].version;
+    if (localManual[i].lastScheduled > cutoff) account["scheduled"] = true;
   }
 
   String holdRows = "";
@@ -1836,12 +1841,12 @@ void handleRoot() {
 
     String field = htmlEscape(localData[i].sym);
     holdRows += "<tr data-symbol='" + field + "'><td>" + field + "</td>"
-      + "<td class='tnowrap'>" + String(qty, 4) + "</td>"
-      + "<td class='tnowrap'>" + (qty > 0 ? String(avgCost, 2) : "&mdash;") + "</td>"
-      + "<td class='tnowrap' style='color:" + plClr + "'>" + plStr + "</td>"
-      + "<td><input class='inp' type='number' name='ahi_" + field
+      + "<td data-label='Qty' class='tnowrap'>" + String(qty, 4) + "</td>"
+      + "<td data-label='Avg Cost' class='tnowrap'>" + (qty > 0 ? String(avgCost, 2) : "&mdash;") + "</td>"
+      + "<td data-label='P&amp;L' class='tnowrap' style='color:" + plClr + "'>" + plStr + "</td>"
+      + "<td data-label='Alert High'><input class='inp' type='number' aria-label='Alert high for " + field + "' name='ahi_" + field
       + "' form='cfgform' value='" + String(localData[i].alertHigh, 2) + "' step='any' min='0'></td>"
-      + "<td><input class='inp' type='number' name='alo_" + field
+      + "<td data-label='Alert Low'><input class='inp' type='number' aria-label='Alert low for " + field + "' name='alo_" + field
       + "' form='cfgform' value='" + String(localData[i].alertLow, 2) + "' step='any' min='0'></td></tr>";
   }
   totalRealPL += manualGain;
@@ -1853,7 +1858,6 @@ void handleRoot() {
     tickerOptions += "<option value='" + htmlEscape(localData[i].sym) + "'>" + htmlEscape(localData[i].sym) + "</option>";
   }
 
-  std::vector<String> txRows;
   std::unique_ptr<TransactionRef[]> txOrder(new (std::nothrow) TransactionRef[MAX_TICKERS * MAX_LOTS]);
   String configJson = scriptSafeJson(config);
   if (!txOrder || config.overflowed() || configJson.isEmpty()) {
@@ -1862,8 +1866,14 @@ void handleRoot() {
   }
   int transactionCount = newestTransactions(localData.get(), localCount, txOrder.get(), MAX_TICKERS * MAX_LOTS);
   int shown = min(transactionCount, MAX_LOTS_SHOWN);
-  txRows.reserve(shown + MAX_TICKERS + 1);
-  for (int row = 0; row < shown; ++row) {
+  // Build and send one transaction at a time. A full table of rendered rows
+  // competes with the history worker for heap space and can truncate the page.
+  auto sendTransactions = [&]() {
+    auto sendRow = [&](const String& row) {
+      if (!row.isEmpty() && row.endsWith("</tr>")) server.sendContent(row);
+      else server.sendContent_P("<tr data-incomplete><td colspan='6'>A transaction row could not be loaded.</td></tr>");
+    };
+    for (int row = 0; row < shown; ++row) {
       int i = txOrder[row].ticker, k = txOrder[row].lot;
       time_t ts = localData[i].lots[k].ts;
       struct tm tmk; localtime_r(&ts, &tmk);
@@ -1874,42 +1884,44 @@ void handleRoot() {
       String version = htmlEscape(lotVersion(localData[i].lots[k]));
       double total = localData[i].lots[k].qty * localData[i].lots[k].pricePLN;
       String totalStr = (total >= 0 ? "+" : "") + String(total, 2);
-      txRows.push_back("<tr><td>" + htmlEscape(localData[i].sym) + "</td><td class='tnowrap'>" + String(buf) + "</td>"
-        + "<td class='tnowrap'>" + qtyStr + "</td>"
-        + "<td class='tnowrap'>" + String(localData[i].lots[k].pricePLN, 2) + "</td>"
-        + "<td class='tnowrap'>" + totalStr + "</td>"
-        + "<td class='tnowrap'>"
-        + "<button type='button' class='editlink' data-sym='" + htmlEscape(localData[i].sym)
-        + "' data-date='" + isoBuf + "' data-qty='" + exactQty
-        + "' data-price='" + exactPrice + "' data-lot='" + String(localData[i].lots[k].id) + "' data-version='" + version
-        + "' onclick='editLot(this)' aria-label='Edit transaction'>&#9998;</button> "
-        + "<button type='button' class='dellink' data-sym='" + htmlEscape(localData[i].sym)
-        + "' data-lot='" + String(localData[i].lots[k].id) + "' data-version='" + version + "' onclick='deleteLot(this)' aria-label='Delete transaction'>&#10005;</button></td></tr>");
-  }
-  if (transactionCount > shown) {
-    txRows.push_back("<tr><td colspan='6' class='hint2'>...and " + String(transactionCount - shown)
-      + " older (<a href='/api/transactions' download='transactions.json'>full transaction backup</a>)</td></tr>");
-  }
-  for (int i = 0; i < localCount; ++i) {
-    int n = localData[i].lotCount;
-    if (n == 0 && localData[i].legacyHint > 0) {
-      txRows.push_back("<tr><td colspan='6' class='hint2' style='color:#e6a23c'>Legacy record detected: "
-        + String(localData[i].legacyHint, 4) + " units (no purchase price) &mdash; add real transactions below.</td></tr>");
+      sendRow("<tr><td>" + htmlEscape(localData[i].sym) + "</td><td class='tnowrap'>" + String(buf)
+          + (ts > cutoff ? String(" <span class='hint2' data-scheduled-date='") + isoBuf + "'>Scheduled</span>" : String()) + "</td>"
+          + "<td data-label='Qty' class='tnowrap'>" + qtyStr + "</td>"
+          + "<td data-label='PLN/unit' class='tnowrap'>" + String(localData[i].lots[k].pricePLN, 2) + "</td>"
+          + "<td data-label='Total PLN' class='tnowrap'>" + totalStr + "</td>"
+          + "<td class='tnowrap'>"
+          + "<button type='button' class='editlink' data-sym='" + htmlEscape(localData[i].sym)
+          + "' data-date='" + isoBuf + "' data-qty='" + exactQty
+          + "' data-price='" + exactPrice + "' data-lot='" + String(localData[i].lots[k].id) + "' data-version='" + version
+          + "' onclick='editLot(this)' aria-label='Edit transaction'>&#9998;</button> "
+          + "<button type='button' class='dellink' data-sym='" + htmlEscape(localData[i].sym)
+          + "' data-lot='" + String(localData[i].lots[k].id) + "' data-version='" + version + "' onclick='deleteLot(this)' aria-label='Delete transaction'>&#10005;</button></td></tr>");
     }
-  }
+    if (transactionCount > shown) {
+      sendRow("<tr><td colspan='6' class='hint2'>...and " + String(transactionCount - shown)
+        + " older (<a href='/api/transactions' download='transactions.json'>full transaction backup</a>)</td></tr>");
+    }
+    for (int i = 0; i < localCount; ++i) {
+      int n = localData[i].lotCount;
+      if (n == 0 && localData[i].legacyHint > 0) {
+        sendRow("<tr><td colspan='6' class='hint2' style='color:#e6a23c'>Legacy record detected: "
+          + String(localData[i].legacyHint, 4) + " units (no purchase price) &mdash; add real transactions below.</td></tr>");
+      }
+    }
+    localData.reset();
+    txOrder.reset();
+  };
 
   TrackerPage page{
     localCfg.darkMode, localCfg.portfolioMode, anyMissing, anyRealPl,
-    rows, holdRows, std::move(txRows), manualRows, tickerOptions, std::move(configJson),
+    std::move(rows), std::move(holdRows), std::move(manualRows), std::move(tickerOptions), std::move(configJson),
     totalVal, totalPL, totalRealPL,
     localCfg.refreshSec, localCfg.brightness, MIN_REFRESH,
     localCfg.nightModeEnabled, localCfg.nightFrom, localCfg.nightTo,
     localCfg.chartRange, rangeLabel(localCfg.chartRange)
   };
-  // Release financial snapshots before rendering the response.
-  localData.reset(); txOrder.reset();
-  sendRootHtml(server, page);
-
+  config.clear();
+  sendRootHtml(server, page, sendTransactions);
 }
 
 void sendMutationResult(bool ok, const String& message, const char* destination = "/") {
@@ -2107,8 +2119,9 @@ void handleManualAction() {
   if (op == "create" && server.arg("kind") == "ppk" && name.isEmpty()) name = "PPK";
   time_t ts = parseDateYMD(server.arg("date")), now = time(nullptr);
   bool dated = op != "edit" && op != "delete" && op != "remove-entry";
-  bool ok = !dated || (ts > 0 && now >= NTP_SYNC_MIN_EPOCH && ts <= historyDayEnd(now));
-  String message = "Check the date and amounts. Future dates are not supported.";
+  bool ok = !dated || (ts > 0 && now >= NTP_SYNC_MIN_EPOCH);
+  const time_t cutoff = historyDayEnd(now);
+  String message = "Check the date and amounts.";
   std::unique_ptr<ManualAsset> next(new ManualAsset{});
   xSemaphoreTake(dataMutex, portMAX_DELAY);
   int id = -1;
@@ -2132,7 +2145,7 @@ void handleManualAction() {
     }
     if (ok) {
       *next = manualAssets[id];
-      time_t last = next->historyCount ? next->history[next->historyCount - 1].ts : 0;
+      time_t last = manualBalanceAt(*next, cutoff).ts;
       if (dated && ts < last && !isSameLocalDay(ts, last)) {
         // An empty account created as a zero placeholder may receive its first
         // real contribution with the original date. Never discard real values.
@@ -2160,12 +2173,15 @@ void handleManualAction() {
     } else if (ok) {
       Money value, gain;
       ManualEntry kind = ManualValuation;
+      int insertion = next->historyCount;
+      while (insertion > 0 && next->history[insertion - 1].ts > ts) --insertion;
+      const auto base = manualBalanceAt(*next, ts);
       if (op == "savings" && !next->ppk) {
         kind = ManualSavings;
         Money deposit, interest;
         ok = readMoneyNumber("deposit", deposit) && readMoneyNumber("interest", interest)
           && (deposit != 0 || interest != 0)
-          && savingsUpdate(next->valuePLN, next->gainPLN, deposit, interest, value, gain);
+          && savingsUpdate(base.valuePLN, base.gainPLN, deposit, interest, value, gain);
       } else if (op == "ppk-deposit" && next->ppk) {
         Money employee, employer, state, reported;
         bool haveValuation = !server.arg("value").isEmpty();
@@ -2173,18 +2189,25 @@ void handleManualAction() {
         ok = readMoneyNumber("employee", employee) && readMoneyNumber("employer", employer) && readMoneyNumber("state", state)
           && (employee > 0 || employer > 0 || state > 0)
           && (!haveValuation || readMoneyNumber("value", reported))
-          && ppkUpdate(next->valuePLN, next->gainPLN, employee, employer, state, haveValuation, reported, value, gain);
+          && ppkUpdate(base.valuePLN, base.gainPLN, employee, employer, state, haveValuation, reported, value, gain);
       } else if (op == "valuation") {
         Money reported;
         ok = readMoneyNumber("value", reported)
-          && ppkUpdate(next->valuePLN, next->gainPLN, 0, 0, 0, true, reported, value, gain);
-        if (ok && next->ppk && next->valuePLN == 0 && next->gainPLN == 0 && reported > 0) {
+          && ppkUpdate(base.valuePLN, base.gainPLN, 0, 0, 0, true, reported, value, gain);
+        if (ok && next->ppk && base.valuePLN == 0 && base.gainPLN == 0 && reported > 0) {
           ok = false; message = "Record PPK contributions first. Otherwise the entire account balance would incorrectly count as profit.";
         }
       } else ok = false;
-      if (ok && !next->historyCount)
+      if (ok && !next->historyCount) {
         ok = appendManualEntry(*next, {ts, next->valuePLN, next->gainPLN, ManualOpening});
-      if (ok) ok = appendManualEntry(*next, {ts, value, gain, kind});
+        insertion = next->historyCount;
+      }
+      if (ok && next->historyCount == MAX_MANUAL_SNAPSHOTS && next->history[1].ts > cutoff) {
+        ok = false; message = "The account history is full. Remove a scheduled entry before saving.";
+      }
+      if (ok && !insertManualEntry(*next, insertion, {ts, value, gain, kind})) {
+        ok = false; message = "This date or amount conflicts with an opening balance or a scheduled entry.";
+      }
       if (ok) manualAssets[id] = *next;
     }
   }
@@ -2201,7 +2224,7 @@ void handleAddLot() {
   String sym = server.arg("lt");
   float qty, price;
   time_t ts = parseDateYMD(server.arg("ld")), now = time(nullptr);
-  bool ok = ts > 0 && now >= NTP_SYNC_MIN_EPOCH && ts <= historyDayEnd(now)
+  bool ok = ts > 0 && now >= NTP_SYNC_MIN_EPOCH
     && readNumber("lq", qty) && qty != 0 && readNumber("lp", price) && price >= 0;
   xSemaphoreTake(dataMutex, portMAX_DELAY);
   int t = getIndexBySym(sym);
@@ -2258,7 +2281,7 @@ void handleEditLot() {
   float qty, price;
   time_t ts = parseDateYMD(server.arg("ld")), now = time(nullptr);
   bool ok = ts > 0
-    && now >= NTP_SYNC_MIN_EPOCH && ts <= historyDayEnd(now)
+    && now >= NTP_SYNC_MIN_EPOCH
     && readNumber("lq", qty) && qty != 0 && readNumber("lp", price) && price >= 0;
   std::unique_ptr<TickerState> original(new TickerState{}), target(new TickerState{});
   xSemaphoreTake(dataMutex, portMAX_DELAY);
@@ -2385,18 +2408,30 @@ void handleLivePrices() {
     row["cached"] = usable && ticker.quote.errors > 0;
     incomplete |= !usable || rate <= 0;
     missing |= ticker.holdings > 0 && (!usable || rate <= 0);
+    float qty;
     double value, gain, cost;
+    computeCostBasis(ticker, qty, cost);
+    row["qty"] = qty;
+    if (qty > 0) row["averageCost"] = cost / qty;
     if (computePeriodPLFor(ticker, value, gain, rate)) {
       row["value"] = value; row["periodPL"] = gain;
       totalValue += value; periodPL += gain;
     }
-    if (computePLFor(ticker, value, cost, gain, rate)) {
+    if (usable && rate > 0 && qty > 0) {
+      gain = (double)ticker.quote.price * rate * qty - cost;
       row["holdingPL"] = gain; holdingPL += gain; haveHoldingPL = true;
     }
   }
+  const time_t cutoff = historyDayEnd(time(nullptr));
+  doc["dayEnd"] = cutoff;
+  JsonArray accounts = doc["accounts"].to<JsonArray>();
   for (int i = 0; i < manualCount; ++i) {
-    totalValue += manualAssets[i].valuePLN;
-    holdingPL += manualAssets[i].gainPLN;
+    const auto balance = manualBalanceAt(manualAssets[i], cutoff);
+    JsonObject row = accounts.add<JsonObject>();
+    row["id"] = i; row["ts"] = balance.ts;
+    row["value"] = (double)balance.valuePLN; row["gain"] = (double)balance.gainPLN;
+    totalValue += balance.valuePLN;
+    holdingPL += balance.gainPLN;
     haveHoldingPL = true;
   }
   xSemaphoreGive(dataMutex);
@@ -2582,6 +2617,20 @@ void setup() {
 }
 
 void loop() {
+  static time_t activeDay = 0;
+  static unsigned long lastLedgerCheck = 0;
+  if (!activeDay || millis() - lastLedgerCheck >= 1000) {
+    lastLedgerCheck = millis();
+    const time_t today = historyDayEnd(time(nullptr));
+    if (activeDay != today) {
+      activeDay = today;
+      xSemaphoreTake(dataMutex, portMAX_DELAY);
+      for (int i = 0; i < tickerCount; ++i) refreshHoldings(tickerData[i]);
+      sortTickersIfNeeded();
+      xSemaphoreGive(dataMutex);
+      redrawPending = true;
+    }
+  }
   server.handleClient();
   handleTouch();
   if (redrawPending.exchange(false)) drawAll();
