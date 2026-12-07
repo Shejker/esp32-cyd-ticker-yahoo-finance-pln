@@ -473,6 +473,17 @@ async function browserTests(){
     for(const selector of ['#livePrices','#transactions','#holdings']){
       assert.equal(await page.locator(selector+' .tbl-wrap').evaluate(box=>box.scrollWidth<=box.clientWidth),true,selector);
     }
+    assert.equal(await page.locator('#livePrices tbody tr').evaluateAll(rows=>rows.every(row=>{
+      const cells=Array.from(row.cells);
+      return cells.length===5&&cells.every(cell=>cell.offsetTop===cells[0].offsetTop&&getComputedStyle(cell).whiteSpace==='nowrap');
+    })),true,'All five live-price columns stay on one row per ticker on mobile');
+    await page.setViewportSize({width:320,height:640});
+    assert.equal(await page.locator('#rg').evaluate(group=>{
+      const buttons=Array.from(group.querySelectorAll('button'));
+      return buttons.length===9&&buttons.every(button=>button.offsetTop===buttons[0].offsetTop)
+        &&group.scrollWidth<=group.clientWidth;
+    }),true,'All chart periods fit in one row on a narrow phone');
+    await page.setViewportSize({width:390,height:844});
     await checkAccountFocus();
     await checkBackupAlignment();
     assert.equal(await page.locator('#manualRows tr').first().locator('td').nth(1).evaluate(cell=>getComputedStyle(cell).textAlign),'left');
@@ -490,6 +501,16 @@ async function browserTests(){
     await openAccount(1);
     await page.locator('#manualEmployee').fill('669.42');await page.locator('#manualEmployer').fill('502.07');await page.locator('#manualValue').fill('1180');
     assert.equal(await page.evaluate(()=>document.getElementById('manualDialog').getBoundingClientRect().width<=innerWidth),true);
+    await page.setViewportSize({width:320,height:640});
+    assert.equal(await page.locator('#manualContent').evaluate(content=>{
+      const save=document.getElementById('manualSubmit');
+      const before=save.getBoundingClientRect();
+      const dialog=content.closest('dialog').getBoundingClientRect();
+      content.scrollTop=content.scrollHeight;
+      const after=save.getBoundingClientRect();
+      return content.scrollTop>0&&before.top===after.top&&after.bottom<=dialog.bottom&&after.bottom<=innerHeight;
+    }),true,'Save stays visible while the PPK fields scroll');
+    await page.setViewportSize({width:390,height:844});
     await page.screenshot({path:path.join(output,'ppk-mobile.png')});await page.keyboard.press('Escape');
     await page.locator('#settingsOpen').click();
     assert.equal(await page.evaluate(()=>document.getElementById('settingsDialog').getBoundingClientRect().width<=innerWidth),true);

@@ -1,5 +1,4 @@
 #include <WiFi.h>
-#include <ESPmDNS.h>
 #include <WiFiManager.h>
 #include <HTTPClient.h>
 #include <WiFiClientSecure.h>
@@ -18,6 +17,7 @@
 #include "persistent_store.h"
 #include "http_body_reader.h"
 #include "firmware_types.h"
+#include "firmware_update.h"
 
 void convertToJson(const Money& money, JsonVariant json) { json.set((double)money); }
 #include <freertos/FreeRTOS.h>
@@ -2607,7 +2607,7 @@ void setup() {
   server.on("/api/restore-preview", HTTP_POST, handleRestorePreview, handleRestoreUpload);
   server.on("/api/restore", HTTP_POST, handleRestoreCommit);
   server.begin();
-  MDNS.begin("portfolio-tracker");
+  FirmwareUpdate::begin();
 
   setLED(false, false, false);
   xTaskCreatePinnedToCore(fetchTask, "fetch", 8192, NULL, 1, NULL, 0);
@@ -2617,6 +2617,7 @@ void setup() {
 }
 
 void loop() {
+  FirmwareUpdate::poll();
   static time_t activeDay = 0;
   static unsigned long lastLedgerCheck = 0;
   if (!activeDay || millis() - lastLedgerCheck >= 1000) {

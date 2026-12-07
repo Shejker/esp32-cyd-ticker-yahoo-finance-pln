@@ -221,13 +221,28 @@ Install via Arduino Library Manager:
 
 The local WiFiManager 2.0.17 installation has a small ESP32 heap-debug fix, kept in `patches/wifimanager-2.0.17-heap-debug.patch`. It corrects unsigned printf formats, prevents truncating the largest free block to 16 bits, and guards the fragmentation calculation against division by zero and intermediate overflow. WiFi connection and portal behavior are unchanged. Arduino Library Manager updates may overwrite this local fix; if still needed, reapply the patch to `WiFiManager.cpp` in that library's directory. The host test runner checks the installed source (override its location with `WIFIMANAGER_SOURCE`).
 
-Board: **ESP32 Dev Module**, **4 MB flash**, partition scheme **Huge APP (3 MB No OTA)**. The firmware compiles with ESP32 Arduino core **4.0.0** and the TFT_eSPI setup below. The default 1.25 MB application partition is too small. Start with an upload speed of **115200** if a faster upload fails.
+Board: **ESP32 Dev Module**, **4 MB flash**, ESP32 Arduino core **4.0.0**. Set **Tools → Partition Scheme → Minimal SPIFFS (1.9MB APP with OTA/128KB SPIFFS)**. The sketch's [partitions.csv](CYDTicker/partitions.csv) supplies the actual layout: two 1.75 MiB application slots and 384 KiB for LittleFS. The IDE menu uses the stock scheme for its reported size limit. Keep the compiled sketch under the actual slot size of **1,835,008 bytes**. [Custom partition tables in Arduino ESP32](https://docs.espressif.com/projects/arduino-esp32/en/latest/tutorials/partition_table.html)
 
-For updates, leave **Erase All Flash Before Sketch Upload = Disabled** to preserve saved transactions, valuations and WiFi configuration. Download both JSON backups before changing partitions or erasing flash; the firmware does not automatically restore files stored on your computer.
+### First installation with Wi-Fi updates
+
+1. With the old firmware still running, open **Tracker → Settings → Backups** and download **Transactions** (`transactions.json`) and **Savings & PPK** (`savings-ppk.json`). Open both files and check that they contain your expected records. Note display settings, price alerts and tickers that have no transactions so you can re-enter them.
+2. In the `CYDTicker` folder, copy `ota_secrets.example.h` to `ota_secrets.h`. Set `TRACKER_OTA_PASSWORD` there to your own random password of at least 16 characters, keeping the quotes around it. The local file is ignored by Git. An empty or missing password disables OTA.
+3. Open `CYDTicker.ino` in Arduino IDE. Verify with **ESP32 Dev Module**, **4 MB flash**, the partition menu setting above and your configured TFT_eSPI `User_Setup.h`. Check that the build fits within 1,835,008 bytes.
+4. Once you have checked both backups, connect the CYD by USB and select its current `/dev/cu.usbserial-…` port (on macOS). For this first migration from **Huge APP**, set **Erase All Flash Before Sketch Upload → Enabled** and click **Upload**. Use **115200** if a faster upload fails. This one-time erase clears on-device data and Wi-Fi credentials so the tracker can initialize a clean LittleFS at its new location.
+5. After upload, set **Erase All Flash Before Sketch Upload → Disabled** again. Connect to **PortfolioTracker-Setup** and use `http://192.168.4.1/` to rejoin your Wi-Fi. Open the tracker using its new IP or `http://portfolio-tracker.local/`.
+6. Under **Settings → Backups → Restore Backup**, select **Transactions**, choose `transactions.json`, click **Preview Backup**, check the confirmation and click **Restore Backup**. Repeat with **Savings & PPK** and `savings-ppk.json`. Check your balances and re-enter your display settings, watchlist entries without transactions and alerts as needed.
+
+### Later uploads over Wi-Fi
+
+1. Power the CYD and connect your Mac to the same trusted local network. Keep the OTA password file and partition layout in your local sketch.
+2. Select **Tools → Port → Network Ports → portfolio-tracker** in Arduino IDE (it may also show the device's IP). Keep **ESP32 Dev Module** and the same partition scheme. If the port is missing, verify that the tracker is reachable and that mDNS discovery works between the Mac and CYD.
+3. Click **Upload** and enter the OTA password currently on the device. Wait for the upload to finish and for the tracker to restart. This upload writes the application to the inactive slot and leaves the partition table, LittleFS and Wi-Fi settings in place. If you change the password in the sketch, use the old password for that upload and the new one thereafter. [How ESP32 OTA works](https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-reference/system/ota.html)
+
+Keep the OTA service on your local network. If the CYD cannot join Wi-Fi or is not responding after an update, use USB with the same partition layout and **Erase All Flash → Disabled**.
 
 ### Durable Storage and Upgrade Compatibility
 
-Financial data and settings now use two CRC-verified A/B snapshots in the **existing LittleFS filesystem partition**. This avoids the 20 KB NVS limit without changing the partition scheme. A new snapshot is written and verified before an atomic rename; a write/space/rename failure returns an error and rolls back the operation in RAM. On restart, the newest valid snapshot is selected, with the previous valid snapshot as fallback.
+Financial data and settings use two CRC-verified A/B snapshots in LittleFS. A new snapshot is written and verified before an atomic rename; a write/space/rename failure returns an error and rolls back the operation in RAM. On restart, the newest valid snapshot is selected, with the previous valid snapshot as fallback.
 
 On the first upgrade, existing NVS transactions, settings and Toyota/PPK valuations are read automatically. Legacy keys are never deleted or overwritten; the first successful save creates the new snapshot. Legacy manual-history decimal amounts are parsed directly into grosze. Quote caches are not persisted.
 

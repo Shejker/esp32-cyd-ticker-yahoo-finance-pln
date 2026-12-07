@@ -38,6 +38,9 @@ button{margin-top:14px;width:100%;padding:12px;background:#0080ff;color:#fff;bor
 .addbtn{margin-top:6px;width:auto;padding:7px 14px;font-size:11px;background:transparent;color:#0af;border:1px solid #0af;border-radius:5px}.addbtn:hover{background:#0af;color:#000}
 .trow{display:flex;gap:6px;margin-bottom:5px;align-items:center}.trow .inp{flex:1;width:auto;min-width:0}.tidx{font-size:10px;color:var(--muted);min-width:12px;text-align:right}
 .rg{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+#manualDialog[open]{display:flex;flex-direction:column;overflow:hidden}
+#manualDialog .settings-heading,#manualSubmit{flex-shrink:0}
+#manualContent{min-height:0;overflow-y:auto;padding:2px 3px;margin:0 -3px}
 .rb{margin:0;width:auto;padding:6px 11px;font-size:11px;font-weight:600;background:transparent;color:var(--muted);border:1px solid var(--border);border-radius:5px}.rb:hover{border-color:#0af;color:#0af}.ra{background:#0080ff!important;color:#fff!important;border-color:#0080ff!important}
 .tbl-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch;max-width:100%}
 table{border-collapse:collapse;font-size:11px;width:100%}
@@ -59,11 +62,16 @@ a{color:#0af;text-decoration:none}.page-tabs{display:flex;gap:8px;margin-bottom:
 @media(max-width:600px){#manualAccounts td{padding:5px 0}}
 #manualDialog.show-ledger{max-width:660px}@media(max-width:600px){#manualLedger table,#manualLedger tbody{display:block}#manualLedger thead{display:none}#manualLedger tr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-bottom:1px solid var(--border);padding:7px 0}#manualLedger td{display:block;border:0;padding:4px 2px;white-space:normal}#manualLedger td:first-child{grid-row:1;grid-column:1}#manualLedger td:nth-child(2){grid-row:2;grid-column:1/-1;font-weight:bold}#manualLedger td:nth-child(n+3):nth-child(-n+5){grid-row:3}#manualLedger td:last-child{grid-row:1;grid-column:3;justify-self:end;padding:0}#manualLedger td:nth-child(3)::before{content:'Cash Flow'}#manualLedger td:nth-child(4)::before{content:'P&L Change'}#manualLedger td:nth-child(5)::before{content:'Balance'}#manualLedger td:nth-child(n+3):nth-child(-n+5)::before{display:block;font-size:9px;opacity:.7;margin-bottom:3px}}
 @media(max-width:480px){
-  :is(#livePrices,#transactions,#holdings) :is(table,tbody){display:block}
-  :is(#livePrices,#transactions,#holdings) thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
-  :is(#livePrices,#transactions,#holdings) tbody tr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px 8px;padding:8px 0;border-bottom:1px solid var(--border)}
-  :is(#livePrices,#transactions,#holdings) td{min-width:0;padding:0;border:0;white-space:normal;overflow-wrap:anywhere}
-  :is(#livePrices,#transactions,#holdings) td[data-label]::before{content:attr(data-label);display:block;font-size:9px;color:var(--muted);font-weight:400;margin-bottom:2px}
+  .rg{display:grid;grid-template-columns:repeat(9,minmax(0,1fr));gap:3px}
+  .rg .rb{padding:7px 0;font-size:10px;min-width:0}
+  #livePrices table{font-size:10px}
+  #livePrices th{font-size:8px;letter-spacing:0;white-space:normal}
+  #livePrices td{white-space:nowrap}
+  :is(#transactions,#holdings) :is(table,tbody){display:block}
+  :is(#transactions,#holdings) thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  :is(#transactions,#holdings) tbody tr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px 8px;padding:8px 0;border-bottom:1px solid var(--border)}
+  :is(#transactions,#holdings) td{min-width:0;padding:0;border:0;white-space:normal;overflow-wrap:anywhere}
+  :is(#transactions,#holdings) td[data-label]::before{content:attr(data-label);display:block;font-size:9px;color:var(--muted);font-weight:400;margin-bottom:2px}
   #transactions td:nth-child(n+3):nth-child(-n+5){grid-row:2}
   #transactions td:nth-child(6){grid-row:1;grid-column:3;justify-self:end}
   #transactions td[colspan]{grid-column:1/-1}

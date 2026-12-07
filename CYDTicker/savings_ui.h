@@ -18,6 +18,7 @@ String savingsRow(int id, bool ppk, const String& escapedName, const String& dat
 static const char SAVINGS_DIALOG[] PROGMEM = R"HTML(
 <dialog id="manualDialog" aria-labelledby="manualTitle">
 <div class="settings-heading"><h3 id="manualTitle"></h3><button type="button" class="settings-close" id="manualClose" aria-label="Close">×</button></div>
+<div id="manualContent">
 <p id="manualBase" class="hint"></p>
 <form id="manualActionForm">
 <div id="manualActionPicker" hidden><label for="manualAction">Action</label><select class="inp" id="manualAction"></select></div>
@@ -55,8 +56,9 @@ static const char SAVINGS_DIALOG[] PROGMEM = R"HTML(
 </div>
 <p id="manualPreview" class="meta" aria-live="polite"></p>
 <p id="manualStatus" class="hint" role="status" aria-live="polite"></p>
-<button type="submit" id="manualSubmit">Save</button>
-</form></dialog>
+</form></div>
+<button type="submit" id="manualSubmit" form="manualActionForm">Save</button>
+</dialog>
 )HTML";
 
 static const char SAVINGS_SCRIPT[] PROGMEM = R"SCRIPT(
@@ -138,6 +140,7 @@ function preview(){
 function open(op,id,alreadyOpen){
  if(busy)return;++ledgerRequest;operation=op;current=accounts.find(function(a){return a.id===id;})||null;
  el('manualActionForm').reset();el('manualStatus').textContent='';el('manualDate').value=dateToday();
+ el('manualContent').scrollTop=0;
  var title={create:'Add Savings / PPK',edit:'Account Name and Type',savings:'Deposit / Interest','ppk-deposit':'New PPK Contributions',valuation:current&&current.kind==='ppk'?'Update Valuation':'Update Balance',history:'History',delete:'Remove Account'};
  var actions=el('manualAction');actions.replaceChildren();
  if(current){[current.kind==='ppk'?'ppk-deposit':'savings','valuation','history','edit','delete'].forEach(function(action){actions.add(new Option(title[action],action));});actions.value=op;}
