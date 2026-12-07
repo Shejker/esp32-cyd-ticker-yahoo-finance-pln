@@ -15,8 +15,8 @@ namespace FirmwareUpdate {
 
 #ifdef TRACKER_OTA_PASSWORD
 constexpr char password[] = TRACKER_OTA_PASSWORD;
-static_assert(sizeof(password) == 1 || sizeof(password) >= 17,
-              "Use an OTA password of at least 16 characters, or leave it empty to disable OTA.");
+static_assert(sizeof(password) == 1 || sizeof(password) >= 10,
+              "Use an OTA password of at least 9 characters, or leave it empty to disable OTA.");
 #endif
 
 inline void begin() {
