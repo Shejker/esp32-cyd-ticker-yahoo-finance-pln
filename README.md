@@ -1,90 +1,71 @@
-# ESP32 CYD Stock Ticker — PLN Fork
+# ESP32 CYD Portfolio Tracker
 
-A live stock, ETF, crypto, and commodity price tracker for the [ESP32 Cheap Yellow Display](https://zaitronics.com.au/collections/esp32/products/esp32-with-2-8-lcd-tft-touch-screen-capacitive-wifi-bluetooth-dev-board) (ESP32-2432S028).  
-Displays prices and portfolio value on the built-in 2.8" touchscreen. Fully configured from a browser — no code changes needed.
+Live prices and portfolio tracking in PLN on the 2.8-inch ESP32 Cheap Yellow Display (ESP32-2432S028). The touchscreen shows quotes and sparklines. The browser panel manages transactions, Savings & PPK, portfolio charts and backups.
 
-> Fork of [MaWe88/esp32-cyd-ticker](https://github.com/MaWe88/esp32-cyd-ticker) with significant rewrites. See [Changes from original](#changes-from-original) below.
+Fork of [MaWe88/esp32-cyd-ticker](https://github.com/MaWe88/esp32-cyd-ticker).
 
-![ESP32 CYD Stock Ticker showing 3 tickers](https://cdn.shopify.com/s/files/1/0870/0021/9940/files/20260617_125927.jpg?v=1781667798)
+![ESP32 CYD running the portfolio tracker](https://cdn.shopify.com/s/files/1/0870/0021/9940/files/20260617_130153.jpg?v=1781667798)
 
-## Demo
+- [Install with Arduino IDE](#install-with-arduino-ide)
+- [Back up and restore your portfolio](#back-up-and-restore-your-portfolio)
+- [Update over Wi-Fi](#update-over-wi-fi)
+- [Use the web panel](#web-ui)
+- [API](#api) · [Tests and maintenance](#validation-and-maintenance)
 
-[![ESP32 CYD Stock Ticker Demo](https://img.youtube.com/vi/qng6zG75FMI/maxresdefault.jpg)](https://www.youtube.com/watch?v=qng6zG75FMI)
+## What it does
 
----
+- Tracks up to eight stocks, ETFs, crypto, commodities or FX symbols from Yahoo Finance and converts prices to PLN.
+- Calculates average-cost P&L from dated trades, shows portfolio history, and compares holdings with benchmarks.
+- Records deposits, interest, PPK contributions and valuations. Future entries take effect on their scheduled date.
+- Includes configurable price alerts, dark and light themes, night dimming, JSON backups and password-protected Wi-Fi firmware updates.
 
-## Changes from Original
+## Install with Arduino IDE
 
-| | Original (MaWe88) | This fork |
-|---|---|---|
-| **Data source** | CoinGecko + Finnhub (API keys required) | Yahoo Finance (no API keys) |
-| **Currency** | USD | Automatic conversion to PLN |
-| **Tickers** | Up to 5 crypto + 10 stocks | Up to 8, any mix |
-| **Portfolio** | — | Holdings, P&L, auto-sort by value |
-| **Cost basis** | — | Dated buy/sell transaction log, average-cost P&L, historical price auto-fill |
-| **Savings & PPK** | — | PPK, savings accounts, and other manually valued PLN positions |
-| **Portfolio history** | — | Individual positions, portfolio totals, and colored comparisons from transaction dates |
-| **Chart period** | — | 1D / 5D / 1M / 3M / 6M / YTD / 1Y / 3Y / MAX |
-| **Touch** | — | Tap ticker → detail view with sparkline |
-| **Theme** | — | Dark / light mode |
-| **Night mode** | — | Auto-dim display on schedule |
-| **API** | — | JSON endpoint at `/api/quotes` |
-| **Architecture** | Single-threaded | FreeRTOS tasks + mutex |
+### Prepare the build
 
----
+1. Use an **ESP32-2432S028 with 4 MB flash** and a USB data cable. In Boards Manager, install **esp32 by Espressif Systems 4.0.0**.
+2. Install **TFT_eSPI 2.5.43**, **XPT2046_Touchscreen**, **ArduinoJson 7** and **WiFiManager** from Library Manager.
+3. Copy the repo's [User_Setup.h](User_Setup.h) into the installed TFT_eSPI library directory. This selects the CYD pins and supplies the SPI host name expected by TFT_eSPI with ESP32 core 4.0.0. Repeat after reinstalling TFT_eSPI.
+4. To enable OTA, copy [ota_secrets.example.h](CYDTicker/ota_secrets.example.h) to `CYDTicker/ota_secrets.h` and set `TRACKER_OTA_PASSWORD` to a unique random password. The minimum is 9 characters. Use 16 or more for new passwords. The file is ignored by Git. An empty or missing password leaves OTA disabled.
+5. Open [CYDTicker.ino](CYDTicker/CYDTicker.ino). Select **ESP32 Dev Module**, **4 MB flash** and **Partition Scheme → Minimal SPIFFS (1.9MB APP with OTA/128KB SPIFFS)**. Run **Verify**.
 
-## Features
+The sketch's [partitions.csv](CYDTicker/partitions.csv) defines the actual layout, with two 1.75 MiB application slots and 384 KiB for LittleFS. The IDE may report the stock menu preset's limit. The compiled application must fit within **1,835,008 bytes**.
 
-- Live prices for stocks, ETFs, crypto, commodities, and forex via Yahoo Finance
-- Automatic currency conversion to PLN for all assets
-- Configurable chart period — % change, sparkline, and the Live Prices P&L column all use the selected timeframe (1D through MAX)
-- Touch any ticker to open a detail view with sparkline chart; sparkline covers the full selected period
-- Portfolio mode — track holdings value, period P&L, and sort by PLN value
-- Transaction-based cost basis — log dated buy/sell lots in real PLN prices; real P&L (average-cost method, in Holdings & Alerts) is independent of the chart period
-- Savings & PPK for positions without Yahoo quotes — record new contributions/interest or an actual balance; profit is calculated automatically
-- Original one-page **Tracker** interface with a separate **Charts** tab for individual positions and portfolio comparisons
-- Historical price auto-fill — "Fetch" button pulls that date's closing price and same-day exchange rate for backfilling past transactions
-- Edit or delete any individual transaction after the fact
-- Downloadable JSON backups of transactions (`/api/transactions`, `transactions.json`) and Savings & PPK (`/api/savings-ppk`, `savings-ppk.json`) — both links download a file; keep the copies outside the device
-- Price alerts with RGB LED flash (based on converted PLN price)
-- Night mode — automatically dims the display to brightness 25 on a configurable schedule
-- Dark and light mode
-- Full web UI — configure everything from any browser, mobile-friendly
-- JSON API at `/api/quotes` for home automation
-- WiFiManager captive portal — no hardcoded credentials
+### First USB upload
 
-![ESP32 CYD Stock Ticker showing 8 tickers in 2 column grid](https://cdn.shopify.com/s/files/1/0870/0021/9940/files/20260617_130053.jpg?v=1781667798)
+1. **Moving from Huge APP?** Download and check both backups before proceeding. The new partition layout moves LittleFS. Enable **Erase All Flash Before Sketch Upload** for this one-time migration so the new filesystem starts clean. This clears on-device data and Wi-Fi credentials. For a new blank device or an update with the same partition layout, leave erasing **Disabled**.
+2. Select the current USB serial port and click **Upload**. On macOS, the port typically starts with `/dev/cu.usbserial-`. If upload fails at high speed, try **115200**.
+3. After upload, set **Erase All Flash Before Sketch Upload → Disabled** for future uploads. If the device needs Wi-Fi setup, join **PortfolioTracker-Setup** and open `http://192.168.4.1/`.
+4. Open the IP shown on the CYD. If you migrated from Huge APP, restore both backups and re-enter the display settings, alerts and watchlist entries without transactions.
 
-![ESP32 CYD Stock Ticker portfolio mode](https://cdn.shopify.com/s/files/1/0870/0021/9940/files/20260617_130153.jpg?v=1781667798)
+## Back up and restore your portfolio
 
-![ESP32 CYD Stock Ticker light mode](https://cdn.shopify.com/s/files/1/0870/0021/9940/files/20260617_130115.jpg?v=1781667798)
+1. In **Tracker → Settings → Backups**, download **Transactions** (`transactions.json`) and **Savings & PPK** (`savings-ppk.json`). Check both files and keep them off the device and out of Git. Record your display settings, alerts and tickers without transactions separately before a full erase.
+2. To restore, open **Restore Backup** and select the category and its JSON file. Click **Preview Backup**, check the accounts or transaction count, confirm the replacement and click **Restore Backup**. Repeat for the other category.
 
----
+Each restore replaces the selected category. Transactions restore the trade ledger and add missing symbols up to the eight-ticker limit. Savings & PPK restores the accounts and their retained history. See [restore behavior and validation](#restore-validation) for details.
 
-## Hardware
+## Update over Wi-Fi
 
-- [ESP32 CYD (ESP32-2432S028)](https://zaitronics.com.au/collections/esp32/products/esp32-with-2-8-lcd-tft-touch-screen-capacitive-wifi-bluetooth-dev-board) — everything built in, no wiring required
-- USB-C cable and power supply
+1. Connect the CYD and your computer to the same trusted local network. Keep the same board and partition settings and retain your local OTA password file.
+2. In Arduino IDE, select **Tools → Port → Network Ports → portfolio-tracker**. The device may be listed by IP. To check discovery without uploading, look for a network port in `arduino-cli board list` or run `dns-sd -L portfolio-tracker _arduino._tcp local.` on macOS and stop it with Ctrl+C.
+3. Click **Upload** and enter the OTA password currently on the device. Wait for the upload and restart, then verify the tracker opens and your data is present. If you change the password in the sketch, use the old password for that upload and the new password for the next one.
 
-## Quick Start
+OTA writes the application to the inactive slot and keeps LittleFS and Wi-Fi settings in place. If Wi-Fi is unavailable, use USB with the same partition layout and **Erase All Flash → Disabled**. [ESP32 OTA documentation](https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-reference/system/ota.html)
 
-1. Flash the firmware via Arduino IDE
-2. Connect to the `PortfolioTracker-Setup` WiFi access point and enter your WiFi credentials
-3. Open the IP address shown on the display in your browser and configure tickers
-
-> After connecting to WiFi, the device is also reachable at **http://portfolio-tracker.local** (works on macOS, iOS, Windows 10/11).
+The web panel is available at the device's IP or at `http://portfolio-tracker.local/` where mDNS is available. If you connect through WireGuard, use the device's LAN IP or a DNS name configured for the VPN. The web panel has no authentication or HTTPS. Keep it and OTA on a trusted network.
 
 ## Web UI
 
 Open the displayed IP in your browser. Amounts are configured in PLN. A quote with missing FX is shown in its native currency; it is never counted as PLN.
 
-**Tracker** — the original single page keeps Live Prices, Tickers, Chart Period, Transactions, Savings & PPK, and Holdings & Alerts together. Display settings (refresh, brightness, theme, portfolio mode and night hours) open under the gear in the upper-right corner. **Total P&L** stays a plain amount. Open the separate **Charts** tab for history; there are no separate settings or transaction pages.
+**Tracker** brings live prices, tickers, chart periods, transactions, savings and alert thresholds together. Use the gear for display settings and backups. Open **Charts** for portfolio history.
 
 **Live prices table** — price, % change, portfolio value, and P&L per ticker for the selected chart period (both % change and P&L move together when you change the period). Each symbol links to its Yahoo Finance page.
 **Force Refresh** — manually trigger a data fetch  
 **JSON API** — `/api/quotes` raw data for automation
 
-There are two distinct P&L figures in this app — don't confuse them:
+The tracker shows two P&L figures.
 
 | | Where | Meaning |
 |---|---|---|
@@ -122,7 +103,7 @@ Manual-investment interest/P&L is added to the **Holdings P&L** summary, but is 
 - **Account name and type** renames or changes the type while keeping history. **Remove account** requires confirmation and removes its history. An entirely zero-valued placeholder may start on its first actual contribution date
 - A stale-page/version check prevents a successful deposit from being applied again after a lost response; refresh and inspect the account before retrying an uncertain save
 - Balances, contributions and interest use integer grosze, including saved history. Inputs smaller than one grosz are rejected; market quantities retain their full float precision, including scientific notation for tiny crypto holdings
-- Calculated P&L appears in Total P&L and Charts; use **History JSON backup** to export every retained valuation
+- Calculated P&L appears in Total P&L and Charts. Use **Download Backup** to export the account history.
 - Account charts are available only in the **Charts** tab. Choose **Single position**, then the account under **Savings & PPK**. Account history loads before unrelated Yahoo requests; failed tickers do not block a selected account's chart or totals. An account must be saved before it appears on charts
 
 **Charts** — open the separate tab for three views: **Total Portfolio** (every position in its own color; no extra dashed line), **Compare Positions** (toggle individual lines), and **Single Position** (choose BTC, a ticker, PPK, Toyota Bank, or another saved position). Totals remain in the summary cards. Select 1M / 3M / 6M / YTD / 1Y / ALL and point at either chart to inspect a date. YTD starts on January 1 of the latest valuation's calendar year (for example, January 1, 2026 through today); 1Y is the trailing 365 days, not the calendar year. The layout adapts to mobile screens and the tracker's light/dark theme. The position picker displays its selected checkmark on the right and supports arrow keys, Home/End, Enter and Escape.
@@ -199,10 +180,11 @@ Standard Yahoo Finance format:
 | `/api/quotes` | GET | All ticker data as JSON — `sym`, `pricePLN`, `pct`, `range`, `nativePrice`, `nativeCurrency`, `heldQty`, `costBasisPLN`, `plPLN`, `lots[]` (`ts`, `qty`, `pricePLN`), `valid`, `quoteValid`, `fxValid`. Unavailable PLN values are `null`, not native-currency amounts |
 | `/api/transactions` | GET | Full transaction history as JSON (`symbol`, `date`, `qty`, `pricePLN`, `totalPLN`) — download to keep a backup outside the device |
 | `/api/savings-ppk` | GET | Savings & PPK JSON download with all retained valuations (`name`, `valuePLN`, `gainPLN`, `history[]`) |
+| `/api/savings-entries` | GET | Account history for the selected `id` and `version` |
 | `/api/manual-investments` | GET | Legacy alias for `/api/savings-ppk`; retained for existing bookmarks/API clients |
 | `/api/restore-preview` | POST | Multipart upload of exactly one JSON backup (max 64 KiB); query parameters `kind=transactions` or `kind=savings-ppk` and current `base` revision. Streams to a temporary file, validates it, and returns counts, names and a preview token without changing financial data. |
 | `/api/restore` | POST | Confirm a validated preview using `restoreKind`, `restoreToken`, `base`, unique `rid`, `confirm=replace` and `format=json`. Replaces only that category; verified A/B persistence and unchanged retry IDs protect failed/lost-response writes. Preview expires after 10 minutes. |
-| `/manual-action` | POST | One-account create, savings deposit/interest, PPK contributions, valuation, rename/type change or deletion. Existing accounts require `id` and `version`; browser sends `format=json`. |
+| `/manual-action` | POST | Account changes, including contributions, valuations and removal of eligible entries. Existing accounts require `id` and `version`; browser sends `format=json`. |
 | `/api/histprice` | GET | Closing price (PLN) for a ticker on/near a given date; params `lt` (symbol), `ld` (date) |
 | `/api/history-job` | GET | Poll an asynchronous history request using `id`. History/price requests initially return HTTP 202 with `job`; poll until HTTP 200 or an error. The browser handles this automatically |
 | `/portfolio` | GET | Interactive portfolio explorer: totals, comparisons, and individual positions |
@@ -210,50 +192,15 @@ Standard Yahoo Finance format:
 | `/refresh` | GET | Triggers an immediate data fetch |
 | `/favicon.svg` | GET | Device favicon |
 
-## Dependencies
+## Storage and upgrade compatibility
 
-Install via Arduino Library Manager:
+Financial data and settings are saved as two CRC-verified LittleFS snapshots. After restart the firmware loads the newest valid snapshot, with the older one as a fallback. Failed writes leave the previous saved state intact.
 
-- **TFT_eSPI** — display driver
-- **XPT2046_Touchscreen** — touch controller
-- **ArduinoJson** — JSON parsing
-- **WiFiManager** — WiFi setup (tzapu)
-
-The local WiFiManager 2.0.17 installation has a small ESP32 heap-debug fix, kept in `patches/wifimanager-2.0.17-heap-debug.patch`. It corrects unsigned printf formats, prevents truncating the largest free block to 16 bits, and guards the fragmentation calculation against division by zero and intermediate overflow. WiFi connection and portal behavior are unchanged. Arduino Library Manager updates may overwrite this local fix; if still needed, reapply the patch to `WiFiManager.cpp` in that library's directory. The host test runner checks the installed source (override its location with `WIFIMANAGER_SOURCE`).
-
-Board: **ESP32 Dev Module**, **4 MB flash**, ESP32 Arduino core **4.0.0**. Set **Tools → Partition Scheme → Minimal SPIFFS (1.9MB APP with OTA/128KB SPIFFS)**. The sketch's [partitions.csv](CYDTicker/partitions.csv) supplies the actual layout: two 1.75 MiB application slots and 384 KiB for LittleFS. The IDE menu uses the stock scheme for its reported size limit. Keep the compiled sketch under the actual slot size of **1,835,008 bytes**. [Custom partition tables in Arduino ESP32](https://docs.espressif.com/projects/arduino-esp32/en/latest/tutorials/partition_table.html)
-
-### First installation with Wi-Fi updates
-
-1. With the old firmware still running, open **Tracker → Settings → Backups** and download **Transactions** (`transactions.json`) and **Savings & PPK** (`savings-ppk.json`). Open both files and check that they contain your expected records. Note display settings, price alerts and tickers that have no transactions so you can re-enter them.
-2. In the `CYDTicker` folder, copy `ota_secrets.example.h` to `ota_secrets.h`. Set `TRACKER_OTA_PASSWORD` there to your own random password, keeping the quotes around it. The minimum is 9 characters. A random password of 16 or more characters is recommended. The local file is ignored by Git. An empty or missing password disables OTA.
-3. Open `CYDTicker.ino` in Arduino IDE. Verify with **ESP32 Dev Module**, **4 MB flash**, the partition menu setting above and your configured TFT_eSPI `User_Setup.h`. Check that the build fits within 1,835,008 bytes.
-4. Once you have checked both backups, connect the CYD by USB and select its current `/dev/cu.usbserial-…` port (on macOS). For this first migration from **Huge APP**, set **Erase All Flash Before Sketch Upload → Enabled** and click **Upload**. Use **115200** if a faster upload fails. This one-time erase clears on-device data and Wi-Fi credentials so the tracker can initialize a clean LittleFS at its new location.
-5. After upload, set **Erase All Flash Before Sketch Upload → Disabled** again. Connect to **PortfolioTracker-Setup** and use `http://192.168.4.1/` to rejoin your Wi-Fi. Open the tracker using its new IP or `http://portfolio-tracker.local/`.
-6. Under **Settings → Backups → Restore Backup**, select **Transactions**, choose `transactions.json`, click **Preview Backup**, check the confirmation and click **Restore Backup**. Repeat with **Savings & PPK** and `savings-ppk.json`. Check your balances and re-enter your display settings, watchlist entries without transactions and alerts as needed.
-
-### Later uploads over Wi-Fi
-
-1. Power the CYD and connect your Mac to the same trusted local network. Keep the OTA password file and partition layout in your local sketch.
-2. Select **Tools → Port → Network Ports → portfolio-tracker** in Arduino IDE (it may also show the device's IP). Keep **ESP32 Dev Module** and the same partition scheme. If the port is missing, verify that the tracker is reachable and that mDNS discovery works between the Mac and CYD.
-3. Click **Upload** and enter the OTA password currently on the device. Wait for the upload to finish and for the tracker to restart. This upload writes the application to the inactive slot and leaves the partition table, LittleFS and Wi-Fi settings in place. If you change the password in the sketch, use the old password for that upload and the new one thereafter. [How ESP32 OTA works](https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-reference/system/ota.html)
-
-Keep the OTA service on your local network. If the CYD cannot join Wi-Fi or is not responding after an update, use USB with the same partition layout and **Erase All Flash → Disabled**.
-
-### Durable Storage and Upgrade Compatibility
-
-Financial data and settings use two CRC-verified A/B snapshots in LittleFS. A new snapshot is written and verified before an atomic rename; a write/space/rename failure returns an error and rolls back the operation in RAM. On restart, the newest valid snapshot is selected, with the previous valid snapshot as fallback.
-
-On the first upgrade, existing NVS transactions, settings and Toyota/PPK valuations are read automatically. Legacy keys are never deleted or overwritten; the first successful save creates the new snapshot. Legacy manual-history decimal amounts are parsed directly into grosze. Quote caches are not persisted.
-
-Only a verified completely blank filesystem partition can be initialized automatically. An existing/unmountable filesystem is **not** reformatted. If storage is unavailable, the tracker shows a read-only recovery warning and financial writes fail; download both JSON backups before any recovery or partition changes. Do not downgrade to old firmware after adding new operations: old firmware only sees the retained, older NVS copy.
-
-## TFT_eSPI Setup
-
-Copy `User_Setup.h` from the repo root into your TFT_eSPI library folder before compiling and after reinstalling the library. It configures the CYD pins and supplies the legacy `HSPI_HOST` name expected by TFT_eSPI 2.5.43 when compiling with ESP32 Arduino core 4.0.0. The mapping keeps the CYD on the ESP32's SPI2 peripheral.
+Legacy NVS records can be imported if they are still on the device. An unmountable filesystem is left intact unless the partition is verified blank. If the tracker opens in read-only recovery, download available backups before changing flash settings or attempting recovery.
 
 ## Validation and maintenance
 
+- `firmware_update.h`, `partitions.csv`: ArduinoOTA setup and the 4 MB flash layout
 - `CYDTicker.ino`: device/network/storage integration
 - `investment_math.h`: shared cost-basis calculation, strict date/numeric validation and manual-history rules
 - `web_ui.h`, `tracker_script.h`: tracker presentation and browser interactions
@@ -276,6 +223,8 @@ Run host tests (Node.js plus a C++17 compiler):
 node tests/run-tests.cjs
 ```
 
+The test runner checks the installed WiFiManager source when available. The [WiFiManager 2.0.17 patch](patches/wifimanager-2.0.17-heap-debug.patch) corrects heap diagnostics. Reapply it to that version if a library reinstall replaces it. Use `WIFIMANAGER_SOURCE` to point the tests to an alternative copy.
+
 For interaction tests, make Playwright available to Node and run `node tests/run-tests.cjs --ui`. Set `PLAYWRIGHT_MODULE` to its module path if installed outside this project, and optionally `CHROME_BINARY` to an installed Chrome executable. Browser tests use mock data, not a live ESP32 or Yahoo connection; they check both pages, mobile layout, chart calculations and transaction retry behavior.
 
 Historical-fetch, mutation, storage and history-job tests compile the actual firmware implementation with the real ArduinoJson library and host fixtures. They cover lost responses, stale transactions, failed persistence/rename, CRC recovery, restart round-trips, maximum history, cent-exact arithmetic, tiny quantities, chunked streaming, delayed TLS packets, transport disconnects/timeouts, bounded historical gaps and FX-cache reuse. Set `ARDUINOJSON_INCLUDE` to its `src` folder if it is not installed in `Documents/Arduino/libraries/ArduinoJson/src`; these additional tests are skipped when the library is unavailable.
@@ -284,15 +233,11 @@ Invalid dates/numbers, duplicate positions and overselling are rejected before s
 
 Limits: eight market positions, four manual positions, 60 transactions per ticker and 60 dated valuations per manual position. Manual history keeps the newest 60 valuations; export a backup before its oldest entry ages out. History is sampled, not a tick-by-tick record. Corporate actions and cash dividends are not automatically accounted for; check affected positions against broker statements.
 
-### Restore JSON Backups
-
-Open **Settings → Backups → Restore Backup**, choose **Transactions** or **Savings & PPK**, select the matching exported JSON file, and click **Preview Backup**. Review the replacement counts and names, tick the confirmation, then click **Restore Backup**. Download your current backups first. The restore form stays collapsed until needed. On mobile, the file picker can select a backup saved in Downloads/Files.
+### Restore validation
 
 Restoration replaces the entire selected category, never appends duplicates. Transaction restoration keeps the current watchlist and alerts, adds missing symbols (up to eight total), sorts each ledger chronologically while preserving same-day order, and validates that sales are covered. If current and restored symbols exceed eight, remove unused watchlist symbols before previewing. Savings & PPK restoration replaces only those accounts and their retained valuation history; transactions and display/WiFi settings are untouched. An empty array clears the selected category only, after explicit confirmation.
 
 The server validates required fields, types, strict monetary precision, dates, chronology, limits and consistency between account balances and the last valuations. Legacy Savings & PPK exports without `kind` infer PPK from the account name. Uploads use a fixed temporary file and row-by-row JSON parsing, not a full upload copy in RAM. Truncated, oversized, interrupted or corrupt uploads cannot commit. Tokens expire after ten minutes and are invalidated by newer uploads; stale previews are rejected after another financial/settings change. Failed persistence restores the previous state. If a restore response is lost, **Retry Restore** repeats the same request ID, not a new operation; you can also refresh and inspect the data. Temporary previews do not survive a device restart.
-
-The web panel has no authentication or HTTPS. Keep it on a trusted local network and do not expose its port to the internet.
 
 ---
 
