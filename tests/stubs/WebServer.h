@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <stdexcept>
 constexpr int CONTENT_LENGTH_UNKNOWN=-1;
+enum HTTPMethod {HTTP_GET, HTTP_POST};
 enum UploadStatus {UPLOAD_FILE_START,UPLOAD_FILE_WRITE,UPLOAD_FILE_END,UPLOAD_FILE_ABORTED};
 struct HTTPUpload {UploadStatus status=UPLOAD_FILE_START;size_t currentSize=0,totalSize=0;uint8_t buf[2048]{};};
 struct WebServer {
@@ -14,7 +15,10 @@ struct WebServer {
   HTTPUpload incoming;
   HTTPUpload& upload(){return incoming;}
   std::map<std::string,String> args;
-  std::map<std::string,String> headers;
+  std::map<std::string,String> headers, requestHeaders;
+  String header(const char* key)const{auto it=requestHeaders.find(key);return it==requestHeaders.end()?String():it->second;}
+  void collectHeaders(const char*[],size_t){}
+  template<class Handler>void on(const char*,HTTPMethod,Handler){}
   String arg(const String& key)const{auto it=args.find(key.c_str());return it==args.end()?String():it->second;}
   bool hasArg(const String& key)const{return args.count(key.c_str());}
   void sendHeader(const char* key,const char* value){headers[key]=value;}

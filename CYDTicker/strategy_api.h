@@ -145,18 +145,6 @@ inline bool activateStrategy(bool reconcile, String& message) {
   return true;
 }
 
-inline bool bankBalancesValid(const Strategy::Book& book) {
-  for (const auto& op : book.operations) {
-    const auto cutoff = historyDayEnd(op.date);
-    if (Strategy::balance(book, Strategy::VW, cutoff).value < 0) return false;
-    int64_t toyota = Strategy::balance(book, Strategy::Toyota, cutoff).value;
-    for (int i = 0; i < manualCount; ++i) if (manualAssets[i].name == Strategy::names[Strategy::Toyota])
-      toyota += manualBalanceAt(manualAssets[i], cutoff).valuePLN.cents;
-    if (toyota < 0) return false;
-  }
-  return true;
-}
-
 inline bool restoreStrategy(JsonVariantConst input, time_t cutoff, String& message) {
   Strategy::Book incoming;
   JsonObjectConst openings = input["openings"].as<JsonObjectConst>();
@@ -205,23 +193,12 @@ void handleStrategyAction() {
   } else if (action == "restore" && !strategyBook.active) {
     ok = restoreStrategy(input["backup"], historyDayEnd(now), message);
   } else if (strategyBook.active && action == "record") {
-    auto& rows = strategyBook.operations;
-    if (rows.size() < Strategy::maxOperations) {
-      Strategy::Operation op;
-      JsonArray fields = input["operation"].as<JsonArray>();
-      if (fields.size() == 9) {
-        fields[0] = parseDateYMD(fields[0].as<String>());
-        if (readStrategyOperation(fields, op)) {
-          if (op.kind == Strategy::BondRate && op.link > 0 && op.link <= rows.size() && op.period >= 2)
-            op.date = Strategy::anniversary(rows[op.link - 1].date, op.period - 1);
-          if (op.date > 0 && op.date <= historyDayEnd(now)) {
-            rows.push_back(op);
-            ok = Strategy::validOperation(rows, rows.size() - 1) && bankBalancesValid(strategyBook);
-            if (!ok) rows.pop_back();
-          }
-        }
-      }
-    } else message = "The operation ledger is full. Download your backup.";
+    Strategy::Operation op;
+    JsonArray fields = input["operation"].as<JsonArray>();
+    if (fields.size() == 9) {
+      fields[0] = parseDateYMD(fields[0].as<String>());
+      if (readStrategyOperation(fields, op)) ok = recordStrategyOperation(op, historyDayEnd(now), message);
+    }
   } else if (strategyBook.active && action == "undo") {
     if (input["id"].is<size_t>() && input["id"].as<size_t>() == strategyBook.operations.size() && !strategyBook.operations.empty()) {
       auto op = strategyBook.operations.back(); strategyBook.operations.pop_back();

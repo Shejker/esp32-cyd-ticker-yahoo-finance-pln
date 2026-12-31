@@ -21,7 +21,7 @@ Fork of [MaWe88/esp32-cyd-ticker](https://github.com/MaWe88/esp32-cyd-ticker).
 
 ## CYD touchscreen
 
-The **Quotes** grid shows all configured tickers. With six symbols it uses two columns and three rows. Ticker tiles show the current price and price movement. The 2027 strategy puts WEBN and ANAV in the IKE row, PZU and BETA in the OKI row, and BTC and gold in the bottom row. The positions keep this order when their values change. Tap a ticker to view its price chart.
+The **Quotes** grid shows all configured tickers. With six symbols it uses two columns and three rows. Ticker tiles show the current price and price movement. The 2027 strategy puts WEBN and ANAV in the IKE row, PZU and BETA in the OKI row, and BTC and gold in the bottom row. IKE and OKI appear as bold badges next to the symbols. The positions keep this order when their values change. Tap a ticker to view its price chart.
 
 Tap **Balances** in the top bar to see Volkswagen Bank, PPK, EDO in Pekao and EDO in OKI. The tiles use the available cash balance, the last saved PPK valuation and the estimated EDO valuations. Tap **Quotes** to return to the market grid. The CYD opens on Quotes after startup.
 
@@ -192,6 +192,8 @@ Standard Yahoo Finance format:
 | Forex | `EURPLN=X`, `USDPLN=X` |
 
 ## API
+
+For authenticated updates from screenshots, statements or spreadsheets, see [Portfolio imports](docs/portfolio-import.md). The API previews batches and records confirmed operations in the same ledgers used by Tracker.
 
 | Endpoint | Method | Description |
 |---|---|---|

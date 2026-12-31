@@ -200,6 +200,59 @@ inline bool isSameLocalDay(time_t a, time_t b) {
   return x.tm_year == y.tm_year && x.tm_yday == y.tm_yday;
 }
 
+struct ManualPosting {
+  ManualEntry kind = ManualValuation;
+  Money deposit, interest, employee, employer, state, reported;
+};
+
+// The caller supplies a scratch copy or rolls back the full batch on failure.
+template<class Asset>
+bool recordManualPosting(Asset& asset, time_t date, time_t cutoff,
+                         const ManualPosting& posting, const char*& error) {
+  const time_t last = manualBalanceAt(asset, cutoff).ts;
+  if (date < last && !isSameLocalDay(date, last)) {
+    bool empty = asset.valuePLN == 0 && asset.gainPLN == 0;
+    for (int i = 0; i < asset.historyCount; ++i)
+      if (asset.history[i].valuePLN != 0 || asset.history[i].gainPLN != 0) empty = false;
+    if (!empty) {
+      error = "Record contributions and valuations chronologically. This date is earlier than the last saved update.";
+      return false;
+    }
+    asset.historyCount = 0; // A zero placeholder may be replaced by the first real operation.
+  }
+
+  Money value, gain;
+  const auto base = manualBalanceAt(asset, date);
+  bool valid = false;
+  if (posting.kind == ManualSavings && !asset.ppk) {
+    valid = (posting.deposit != 0 || posting.interest != 0)
+      && savingsUpdate(base.valuePLN, base.gainPLN, posting.deposit, posting.interest, value, gain);
+  } else if ((posting.kind == ManualContribution || posting.kind == ManualContributionValued) && asset.ppk) {
+    valid = (posting.employee > 0 || posting.employer > 0 || posting.state > 0)
+      && ppkUpdate(base.valuePLN, base.gainPLN, posting.employee, posting.employer, posting.state,
+        posting.kind == ManualContributionValued, posting.reported, value, gain);
+  } else if (posting.kind == ManualValuation) {
+    if (asset.ppk && base.valuePLN == 0 && base.gainPLN == 0 && posting.reported > 0) {
+      error = "Record PPK contributions first. Otherwise the entire account balance would incorrectly count as profit.";
+      return false;
+    }
+    valid = ppkUpdate(base.valuePLN, base.gainPLN, 0, 0, 0, true, posting.reported, value, gain);
+  }
+  if (!valid) return false;
+
+  if (!asset.historyCount && !appendManualEntry(asset, {date, asset.valuePLN, asset.gainPLN, ManualOpening})) return false;
+  const int capacity = sizeof(asset.history) / sizeof(asset.history[0]);
+  if (asset.historyCount == capacity && asset.history[1].ts > cutoff) {
+    error = "The account history is full. Remove a scheduled entry before saving.";
+    return false;
+  }
+  int insertion = asset.historyCount;
+  while (insertion > 0 && asset.history[insertion - 1].ts > date) --insertion;
+  if (insertManualEntry(asset, insertion, {date, value, gain, posting.kind})) return true;
+  error = "This date or amount conflicts with an opening balance or a scheduled entry.";
+  return false;
+}
+
 inline time_t historyDayEnd(time_t ts) {
   tm local{};
   localtime_r(&ts, &local);

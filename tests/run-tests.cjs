@@ -77,6 +77,7 @@ TickerState tickerData[MAX_TICKERS]{};int tickerCount=0;ManualAsset manualAssets
   fs.writeFileSync(path.join(output,'backups-under-test.h'),part('void handleApiTransactions()','void handleSavingsEntries()'));
   const backups=compile('check_backups.cpp','check_backups',['-I',path.join(__dirname,'stubs'),'-I',output,'-I',jsonInclude]);execFileSync(backups,[],{stdio:'inherit'});
   const restore=compile('check_restore.cpp','check_restore',['-I',path.join(__dirname,'stubs'),'-I',output,'-I',jsonInclude]);execFileSync(restore,[],{stdio:'inherit'});
+  const portfolioImport=compile('check_import.cpp','check_import',['-I',path.join(__dirname,'stubs'),'-I',output,'-I',jsonInclude]);execFileSync(portfolioImport,[],{stdio:'inherit'});
   const timeline=firmware.slice(firmware.indexOf('static constexpr int MAX_HISTORY_POINTS'),firmware.indexOf('struct HistoryBar {'));
   const positionAPI=firmware.slice(firmware.indexOf('void tickerProfitAt('),firmware.indexOf('struct HistoryJob {'));
   fs.writeFileSync(path.join(output,'portfolio-api-under-test.h'),timeline+positionAPI);

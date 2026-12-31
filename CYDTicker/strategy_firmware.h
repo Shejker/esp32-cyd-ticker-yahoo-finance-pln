@@ -50,3 +50,35 @@ inline bool reservedStrategyAccount(const String& name) {
     if (name == Strategy::names[i]) return true;
   return false;
 }
+
+inline bool bankBalancesValid(const Strategy::Book& book) {
+  for (const auto& op : book.operations) {
+    const auto cutoff = historyDayEnd(op.date);
+    if (Strategy::balance(book, Strategy::VW, cutoff).value < 0) return false;
+    int64_t toyota = Strategy::balance(book, Strategy::Toyota, cutoff).value;
+    for (int i = 0; i < manualCount; ++i) if (manualAssets[i].name == Strategy::names[Strategy::Toyota])
+      toyota += manualBalanceAt(manualAssets[i], cutoff).valuePLN.cents;
+    if (toyota < 0) return false;
+  }
+  return true;
+}
+
+inline void setBondRateDate(Strategy::Operation& op) {
+  const auto& rows = strategyBook.operations;
+  if (op.kind == Strategy::BondRate && op.link > 0 && op.link <= rows.size() && op.period >= 2)
+    op.date = Strategy::anniversary(rows[op.link - 1].date, op.period - 1);
+}
+
+inline bool recordStrategyOperation(Strategy::Operation op, time_t cutoff, String& message) {
+  auto& rows = strategyBook.operations;
+  if (rows.size() >= Strategy::maxOperations) {
+    message = "The operation ledger is full. Download your backup.";
+    return false;
+  }
+  setBondRateDate(op);
+  if (!strategyBook.active || op.date <= 0 || op.date > cutoff) return false;
+  rows.push_back(op);
+  if (Strategy::validOperation(rows, rows.size() - 1) && bankBalancesValid(strategyBook)) return true;
+  rows.pop_back();
+  return false;
+}

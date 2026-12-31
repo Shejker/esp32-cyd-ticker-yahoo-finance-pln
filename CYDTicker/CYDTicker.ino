@@ -609,10 +609,7 @@ struct MutationGuard {
   void captureStrategy() {
     oldStrategy.reset(new Strategy::Book(strategyBook));
   }
-  bool commit(bool& ok, String& message) {
-    if (!ok) return false;
-    if (savePrefs()) { redrawPending = true; return true; }
-    xSemaphoreTake(dataMutex, portMAX_DELAY);
+  void restoreLocked() {
     // Keep any newer network quotes for retained symbols while rolling back money.
     for (int i = 0; i < count; ++i) { int current = getIndexBySym(tickers[i].sym); if (current >= 0) tickers[i].quote = tickerData[current].quote; }
     for (int i = 0; i < count; ++i) tickerData[i] = tickers[i];
@@ -620,6 +617,12 @@ struct MutationGuard {
     if (oldStrategy) strategyBook = std::move(*oldStrategy);
     tickerCount = count; manualCount = manual; cfg = config; nextLotId = next; receiptCount = rc;
     for (int i = 0; i < rc; ++i) receipts[i] = oldReceipts[i];
+  }
+  bool commit(bool& ok, String& message) {
+    if (!ok) return false;
+    if (savePrefs()) { redrawPending = true; return true; }
+    xSemaphoreTake(dataMutex, portMAX_DELAY);
+    restoreLocked();
     xSemaphoreGive(dataMutex);
     ok = false; message = "Could not persist this operation. No financial changes were applied. Download backups and check filesystem space/configuration.";
     return false;
@@ -1450,11 +1453,38 @@ void quoteDisplayOrder(int* order) {
 }
 
 String gridTickerLabel(const String& symbol) {
-  if (!strategyBook.active) return symbol;
-  if (symbol == Strategy::pzu) return "PZU W20+mW40  OKI";
-  if (symbol == Strategy::beta) return "BETA sWIG80  OKI";
-  if (Strategy::tickerAccount(symbol.c_str()) == Strategy::IKE) return symbol + "  IKE";
+  if (strategyBook.active && symbol == Strategy::pzu) return "PZU W20+mW40";
+  if (strategyBook.active && symbol == Strategy::beta) return "BETA sWIG80";
   return symbol;
+}
+
+const char* gridAccountBadge(const String& symbol) {
+  if (strategyBook.active) {
+    const auto account = Strategy::tickerAccount(symbol.c_str());
+    if (account == Strategy::IKE) return "IKE";
+    if (account == Strategy::OKI) return "OKI";
+  }
+  return "";
+}
+
+void drawGridLabel(const String& label, const char* badge, int x, int y, int width,
+                   int font, uint16_t color, bool centered) {
+  const int badgeWidth = *badge ? tft.textWidth(badge, 1) + 7 : 0;
+  const int gap = badgeWidth ? 5 : 0;
+  if (tft.textWidth(label, font) + gap + badgeWidth > width) font = 1;
+  int labelWidth = tft.textWidth(label, font);
+  if (centered) x += (width - labelWidth - gap - badgeWidth) / 2;
+
+  tft.setTextDatum(ML_DATUM);
+  tft.setTextColor(color, C_PANEL());
+  tft.drawString(label, x, y, font);
+  if (!badgeWidth) return;
+
+  const int left = x + labelWidth + gap;
+  tft.fillRoundRect(left, y - 6, badgeWidth, 12, 3, 0x0210);
+  tft.setTextColor(TFT_WHITE); // Transparent glyphs preserve the offset stroke.
+  tft.drawString(badge, left + 3, y, 1);
+  tft.drawString(badge, left + 4, y, 1);
 }
 
 void drawHeader(bool spinnerOnly = false) {
@@ -1547,12 +1577,19 @@ void drawQuoteGrid(int slot, int idx, const Display::Grid& grid) {
   drawTile(x, y, cellW, cellH);
 
   const int mainFont = cols == 2 && grid.rows > 3 ? 1 : 2;
-  String label = gridTickerLabel(q.sym);
-  const int labelFont = tft.textWidth(label, mainFont) > cellW - 16 ? 1 : mainFont;
+  const String& symbol = tickerData[idx].sym;
+  String label = gridTickerLabel(symbol);
+  const char* badge = gridAccountBadge(symbol);
 
   if (!quoteUsable(q)) {
-    tft.setTextColor(C_MUTED(), C_PANEL()); tft.setTextDatum(MC_DATUM);
-    tft.drawString(label + " (err)", x + cellW / 2, y + cellH / 2, cols == 2 ? 1 : mainFont); return;
+    const int center = y + cellH / 2;
+    if (!*badge) label += " (err)";
+    drawGridLabel(label, badge, x + 4, center - (*badge ? 6 : 0), cellW - 8, mainFont, C_MUTED(), true);
+    if (*badge) {
+      tft.setTextDatum(MC_DATUM);
+      tft.drawString("(err)", x + cellW / 2, center + 7, 1);
+    }
+    return;
   }
 
   float r = getRateToPLN(q.currency); bool cv = (r > 0 && q.currency != "PLN");
@@ -1565,9 +1602,7 @@ void drawQuoteGrid(int slot, int idx, const Display::Grid& grid) {
       int y1 = y + cellH / 3;
       int y2 = y + cellH * 2 / 3;
 
-      tft.setTextDatum(ML_DATUM);
-      tft.setTextColor(C_LABEL(), C_PANEL());
-      tft.drawString(label, x + 4, y1, mainFont);
+      drawGridLabel(label, badge, x + 4, y1, cellW / 3, mainFont, C_LABEL(), false);
 
       String priceStr = formatPrice(dP, cv ? "PLN " : getCurrencySymbol(q.currency));
       String pctStr = (q.pct >= 0 ? "+" : "") + String(q.pct, 2) + "%";
@@ -1598,9 +1633,7 @@ void drawQuoteGrid(int slot, int idx, const Display::Grid& grid) {
       int y1 = y + rowH;
       int y2 = y + rowH * 2;
 
-      tft.setTextDatum(MC_DATUM);
-      tft.setTextColor(C_LABEL(), C_PANEL());
-      tft.drawString(label, x + cellW / 2, y1, labelFont);
+      drawGridLabel(label, badge, x + 4, y1, cellW - 8, mainFont, C_LABEL(), true);
 
       String priceStr = formatPrice(dP, cv ? "PLN " : getCurrencySymbol(q.currency));
       String pctStr = (q.pct >= 0 ? "+" : "") + String(q.pct, 2) + "%";
@@ -2160,11 +2193,16 @@ uint32_t requestHash(const char* op) {
   return ~hash;
 }
 
+bool validRequestId(const String& id) {
+  if (id.length() < 16 || id.length() > 64) return false;
+  for (size_t i = 0; i < id.length(); ++i)
+    if (!isalnum((unsigned char)id[i]) && id[i] != '-') return false;
+  return true;
+}
+
 bool beginTransactionRequest(const char* op) {
   String id = server.arg("rid");
-  bool valid = id.length() >= 16 && id.length() <= 64;
-  for (size_t i = 0; i < id.length(); ++i) if (!isalnum((unsigned char)id[i]) && id[i] != '-') valid = false;
-  if (!valid) { sendMutationResult(false, "Refresh the page before saving: a transaction request ID is required."); return false; }
+  if (!validRequestId(id)) { sendMutationResult(false, "Refresh the page before saving: a transaction request ID is required."); return false; }
   uint32_t hash = requestHash(op);
   for (int i = 0; i < receiptCount; ++i) if (receipts[i].id == id) {
     sendMutationResult(receipts[i].hash == hash, "This request ID was already used for a different transaction. Refresh the page."); return false;
@@ -2175,9 +2213,13 @@ bool beginTransactionRequest(const char* op) {
   return true;
 }
 
-void rememberTransaction(const char* op) {
+void rememberReceipt(const String& id, uint32_t hash) {
   if (receiptCount == 32) { for (int i = 1; i < 32; ++i) receipts[i-1] = receipts[i]; --receiptCount; }
-  receipts[receiptCount++] = {server.arg("rid"), requestHash(op)};
+  receipts[receiptCount++] = {id, hash};
+}
+
+void rememberTransaction(const char* op) {
+  rememberReceipt(server.arg("rid"), requestHash(op));
 }
 
 bool readInteger(const String& key, int& value, int minimum, int maximum) {
@@ -2343,16 +2385,6 @@ void handleManualAction() {
     }
     if (ok) {
       *next = manualAssets[id];
-      time_t last = manualBalanceAt(*next, cutoff).ts;
-      if (dated && ts < last && !isSameLocalDay(ts, last)) {
-        // An empty account created as a zero placeholder may receive its first
-        // real contribution with the original date. Never discard real values.
-        bool empty = next->valuePLN == 0 && next->gainPLN == 0;
-        for (int i = 0; i < next->historyCount; ++i)
-          if (next->history[i].valuePLN != 0 || next->history[i].gainPLN != 0) empty = false;
-        if (empty) next->historyCount = 0;
-        else { ok = false; message = "Record contributions and valuations chronologically. This date is earlier than the last saved update."; }
-      }
     }
     if (ok && op == "delete") {
       for (int i = id + 1; i < manualCount; ++i) manualAssets[i - 1] = manualAssets[i];
@@ -2369,43 +2401,22 @@ void handleManualAction() {
       if (ok) manualAssets[id] = *next;
       else message = "This entry cannot be removed because a later balance depends on it or would become invalid.";
     } else if (ok) {
-      Money value, gain;
-      ManualEntry kind = ManualValuation;
-      int insertion = next->historyCount;
-      while (insertion > 0 && next->history[insertion - 1].ts > ts) --insertion;
-      const auto base = manualBalanceAt(*next, ts);
-      if (op == "savings" && !next->ppk) {
-        kind = ManualSavings;
-        Money deposit, interest;
-        ok = readMoneyNumber("deposit", deposit) && readMoneyNumber("interest", interest)
-          && (deposit != 0 || interest != 0)
-          && savingsUpdate(base.valuePLN, base.gainPLN, deposit, interest, value, gain);
-      } else if (op == "ppk-deposit" && next->ppk) {
-        Money employee, employer, state, reported;
+      ManualPosting posting{};
+      if (op == "savings") {
+        posting.kind = ManualSavings;
+        ok = readMoneyNumber("deposit", posting.deposit) && readMoneyNumber("interest", posting.interest);
+      } else if (op == "ppk-deposit") {
         bool haveValuation = !server.arg("value").isEmpty();
-        kind = haveValuation ? ManualContributionValued : ManualContribution;
-        ok = readMoneyNumber("employee", employee) && readMoneyNumber("employer", employer) && readMoneyNumber("state", state)
-          && (employee > 0 || employer > 0 || state > 0)
-          && (!haveValuation || readMoneyNumber("value", reported))
-          && ppkUpdate(base.valuePLN, base.gainPLN, employee, employer, state, haveValuation, reported, value, gain);
+        posting.kind = haveValuation ? ManualContributionValued : ManualContribution;
+        ok = readMoneyNumber("employee", posting.employee) && readMoneyNumber("employer", posting.employer)
+          && readMoneyNumber("state", posting.state) && (!haveValuation || readMoneyNumber("value", posting.reported));
       } else if (op == "valuation") {
-        Money reported;
-        ok = readMoneyNumber("value", reported)
-          && ppkUpdate(base.valuePLN, base.gainPLN, 0, 0, 0, true, reported, value, gain);
-        if (ok && next->ppk && base.valuePLN == 0 && base.gainPLN == 0 && reported > 0) {
-          ok = false; message = "Record PPK contributions first. Otherwise the entire account balance would incorrectly count as profit.";
-        }
+        posting.kind = ManualValuation;
+        ok = readMoneyNumber("value", posting.reported);
       } else ok = false;
-      if (ok && !next->historyCount) {
-        ok = appendManualEntry(*next, {ts, next->valuePLN, next->gainPLN, ManualOpening});
-        insertion = next->historyCount;
-      }
-      if (ok && next->historyCount == MAX_MANUAL_SNAPSHOTS && next->history[1].ts > cutoff) {
-        ok = false; message = "The account history is full. Remove a scheduled entry before saving.";
-      }
-      if (ok && !insertManualEntry(*next, insertion, {ts, value, gain, kind})) {
-        ok = false; message = "This date or amount conflicts with an opening balance or a scheduled entry.";
-      }
+      const char* error = nullptr;
+      if (ok) ok = recordManualPosting(*next, ts, cutoff, posting, error);
+      if (error) message = error;
       if (ok) manualAssets[id] = *next;
     }
   }
@@ -2416,6 +2427,21 @@ void handleManualAction() {
 
 // Validate a prospective ledger before changing saved state, including edits
 // and deletes that would leave later sales without enough purchased units.
+bool recordTickerTrade(int t, time_t ts, float qty, float price) {
+  if (t < 0 || tickerData[t].lotCount == MAX_LOTS || nextLotId == UINT32_MAX) return false;
+  auto& ticker = tickerData[t];
+  if (!addLot(t, ts, qty, price)) return false;
+  int position = ticker.lotCount - 1;
+  while (position > 0 && ticker.lots[position].ts > ts) --position;
+  if (!validLotSequence(ticker.lots, ticker.lotCount, ticker.opening)) {
+    deleteLot(t, position);
+    return false;
+  }
+  ticker.lots[position].id = nextLotId++;
+  refreshHoldings(ticker);
+  return true;
+}
+
 void handleAddLot() {
   if (!beginTransactionRequest("add")) return;
   MutationGuard mutation;
@@ -2425,21 +2451,7 @@ void handleAddLot() {
   bool ok = ts > 0 && now >= NTP_SYNC_MIN_EPOCH
     && readNumber("lq", qty) && qty != 0 && readNumber("lp", price) && price >= 0;
   xSemaphoreTake(dataMutex, portMAX_DELAY);
-  int t = getIndexBySym(sym);
-  if (ok && t >= 0 && tickerData[t].lotCount < MAX_LOTS && nextLotId < UINT32_MAX) {
-    ok = addLot(t, ts, qty, price);
-    if (ok && !validLotSequence(tickerData[t].lots, tickerData[t].lotCount, tickerData[t].opening)) {
-      // addLot is stable for same-day entries; find the new entry's insertion point.
-      int pos = tickerData[t].lotCount-1;
-      for (int i = 0; i < tickerData[t].lotCount; ++i) if (tickerData[t].lots[i].ts > ts) { pos = i-1; break; }
-      deleteLot(t, pos); ok = false;
-    }
-    if (ok) {
-      int pos = tickerData[t].lotCount - 1;
-      for (int i = 0; i < tickerData[t].lotCount; ++i) if (tickerData[t].lots[i].ts > ts) { pos = i - 1; break; }
-      tickerData[t].lots[pos].id = nextLotId++; refreshHoldings(tickerData[t]);
-    }
-  } else ok = false;
+  if (ok) ok = recordTickerTrade(getIndexBySym(sym), ts, qty, price);
   xSemaphoreGive(dataMutex);
   String message = ok ? "Transaction added!" : "Check date and amounts, available quantity and the 60-entry history limit.";
   if (ok) rememberTransaction("add");
@@ -2743,6 +2755,7 @@ void handleSavingsEntries() {
 
 #include "strategy_api.h"
 #include "backup_restore.h"
+#include "portfolio_import.h"
 
 // --- SETUP & LOOP ---
 void setup() {
@@ -2820,6 +2833,7 @@ void setup() {
   server.on("/api/manual-investments", HTTP_GET, handleApiSavingsPPK); // Legacy bookmarks/API clients.
   server.on("/api/restore-preview", HTTP_POST, handleRestorePreview, handleRestoreUpload);
   server.on("/api/restore", HTTP_POST, handleRestoreCommit);
+  registerPortfolioImport();
   server.begin();
   FirmwareUpdate::begin();
 
