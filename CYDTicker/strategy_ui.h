@@ -8,7 +8,7 @@ static const char STRATEGY_HTML[] PROGMEM = R"HTML(
 <button type="button" class="addbtn" id="strategy-activate" hidden>Activate 2027 strategy</button>
 <details id="strategy-restore" hidden><summary>Restore 2027 backup</summary>
 <p class="hint">Restore Transactions and Savings &amp; PPK first. Then select the matching strategy backup.</p>
-<label for="strategy-backup-file">2027 strategy JSON</label><input id="strategy-backup-file" type="file" accept=".json,application/json">
+<label for="strategy-backup-file">2027 strategy JSON</label><input class="inp" id="strategy-backup-file" type="file" accept=".json,application/json">
 <button type="button" class="addbtn" id="strategy-import">Restore strategy</button></details>
 <div id="strategy-content" hidden>
 <p class="meta" id="strategy-limits"></p><p class="hint" id="strategy-oki"></p>

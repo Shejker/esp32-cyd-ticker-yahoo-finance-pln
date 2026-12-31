@@ -499,6 +499,17 @@ async function browserTests(){
       const cells=Array.from(row.cells);
       return cells.length===5&&cells.every(cell=>cell.offsetTop===cells[0].offsetTop&&getComputedStyle(cell).whiteSpace==='nowrap');
     })),true,'All five live-price columns stay on one row per ticker on mobile');
+    const transactionSizing=await page.locator('.txform').first().evaluate(form=>{
+      const fields=Array.from(form.querySelectorAll('input,select'));
+      const sized=[...fields,form.querySelector('button')];
+      const gridColumns=getComputedStyle(form).gridTemplateColumns.split(' ').map(parseFloat);
+      return {heights:sized.map(field=>field.getBoundingClientRect().height),
+        fonts:fields.map(field=>getComputedStyle(field).fontSize),
+        contained:fields.every(field=>field.getBoundingClientRect().right<=field.closest('.txform > div').getBoundingClientRect().right+0.5),gridColumns};
+    });
+    assert.deepEqual(transactionSizing.heights,[36,36,36,36,36]);
+    assert.equal(new Set(transactionSizing.fonts).size,1);
+    assert.ok(transactionSizing.contained&&transactionSizing.gridColumns.length===2);
     await page.setViewportSize({width:320,height:640});
     await page.locator('#settingsOpen').click();
     assert.equal(await page.locator('#rg').evaluate(group=>{
@@ -696,7 +707,7 @@ async function browserTests(){
     const polishSymbol='ETFPZUW20M40.WA',otherSymbol='ETFBS80TR.WA';
     const chartConfig={strategy:true,strategyYear:2027,revision:7,dayEnd:ts('2027-02-01')+36000,okiThreshold:10000000,okiSavingsThreshold:2500000,
       positions:[{name:polishSymbol,kind:'ticker',account:4},{name:otherSymbol,kind:'ticker',account:4},
-        {name:'EDO / OKI Pekao',kind:'strategy',account:6}],plan:[[4,'Polish ETFs',225000]],
+        {name:'XAUT-USD',kind:'ticker'},{name:'EDO / OKI Pekao',kind:'strategy',account:6}],plan:[[4,'Polish ETFs',225000]],
       contributions:[[ts('2027-01-10'),4,100000]],cashFlows:[[ts('2027-01-10'),1000]]};
     let quotePolls=0,quoteStarts=0,releaseETF,releaseBenchmark,arrivedAfterReload;
     const requests=new Map();
@@ -714,6 +725,10 @@ async function browserTests(){
           if(requests.get(name)>1)arrivedAfterReload();
           await delayedETF;try{return await json({ok:false,error:'Yahoo HTTP 429'});}catch(error){return;}
         }
+        if(name==='XAUT-USD')return json({ok:true,start:ts('2026-12-28'),
+          reconciliation:{date:ts('2026-12-30'),beforePLN:1000,afterPLN:1500},
+          points:[[ts('2026-12-28'),1100,100,0,0,1000],[ts('2026-12-30'),1120,-380,0,0,1500],
+            [ts('2026-12-31'),1150,-350,0,0,1500],[ts('2027-02-01'),1200,-300,0,0,1500]]});
         if(name==='VWCE.DE')await delayedBenchmark;
         return json({ok:true,start:ts('2026-12-31'),points:[[ts('2026-12-31'),1000,0,0,0,1000],
           [ts('2027-01-10'),2000,0,0,0,2000],[ts('2027-02-01'),2100,100,0,0,2000]]});
@@ -752,6 +767,13 @@ async function browserTests(){
     await strategyPage.selectOption('#chart-year','2027');
     const january=await strategyPage.locator('#funding-rows tr').first().textContent();
     assert.equal(january.replace(/\s/g,''),'January2250,001000,00-1250,00');
+    await strategyPage.locator('#breakdown').getByRole('button',{name:'XAUT-USD',exact:true}).click();
+    assert.equal(await strategyPage.locator('#basis-note').isHidden(),true,'Year excludes the reconciliation');
+    await strategyPage.selectOption('#chart-year','2026');
+    assert.match(await strategyPage.locator('#basis-note').textContent(),/Cost basis reconciled from 1000,00 to 1500,00 PLN.*estimates/);
+    assert.match(await strategyPage.locator('#value-description').textContent(),/Held ounces/);
+    assert.equal((await strategyPage.locator('#value').textContent()).replace(/\s/g,''),'1150,00PLN');
+    assert.equal((await strategyPage.locator('#gain').textContent()).replace(/\s/g,''),'-350,00PLN');
     assert.deepEqual(strategyErrors,[]);
     await strategyPage.close();
     console.log('PASS: full-screen Charts lock through the last benchmark, reload without duplicate quote cycles or completed positions, error recovery and year filters.');

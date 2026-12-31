@@ -1,6 +1,7 @@
 #pragma once
 #include <Arduino.h>
 #include "browser_requests.h"
+#include "form_style.h"
 
 // Browser draws charts locally; the ESP32 streams one position at a time.
 static const char PORTFOLIO_HEAD[] PROGMEM = R"PORTFOLIO(
@@ -11,18 +12,18 @@ static const char PORTFOLIO_HEAD[] PROGMEM = R"PORTFOLIO(
 html[data-theme=light]{color-scheme:light;--bg:#f0f0f5;--panel:#fff;--border:#d0d0e0;--text:#1a1a2e;--muted:#777;--grid:#dce0e8;--accent:#0080ff;--positive:#008833;--negative:#d32f2f}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font-family:'SF Mono','Fira Mono',monospace}
 main{max-width:900px;margin:auto;padding:20px 14px 32px}a{color:#0af;text-decoration:none}
-.page-tabs{display:flex;gap:8px;margin-bottom:18px}.page-tabs a{font-size:12px;border:1px solid var(--border);border-radius:6px;padding:8px 14px}.page-tabs a[aria-current=page]{background:#0080ff;color:#fff;border-color:#0080ff}
+.page-tabs{display:flex;gap:8px;margin-bottom:18px}.page-tabs a{display:inline-flex;align-items:center;min-height:var(--ui-control-height);font-size:var(--ui-action-size);border:1px solid var(--border);border-radius:6px;padding:0 12px}.page-tabs a[aria-current=page]{background:#0080ff;color:#fff;border-color:#0080ff}
 header{margin:18px 0}h1{font-size:22px;margin:0 0 8px}p{color:var(--muted);line-height:1.55;font-size:12px;margin:6px 0}
 .eyebrow{font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:2px;color:var(--muted)}.toolbar,.card,.stat{border:1px solid var(--border);background:var(--panel);border-radius:10px}
 .toolbar{padding:14px;display:flex;flex-wrap:wrap;align-items:center;gap:12px;justify-content:space-between}
-.tabs,.periods{display:flex;flex-wrap:wrap;gap:5px}button,select{font:inherit;font-size:12px;border-radius:8px;border:1px solid var(--border);background:transparent;color:var(--text);padding:9px 12px;cursor:pointer}button.active{background:var(--accent);color:var(--bg);border-color:var(--accent)}button:hover{border-color:var(--accent)}button:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:3px}select{background:var(--panel);min-width:150px}.controls{display:flex;align-items:center;gap:10px}
+.tabs,.periods{display:flex;flex-wrap:wrap;gap:5px}button,select{min-height:var(--ui-control-height);font:inherit;font-size:var(--ui-action-size);line-height:1.25;border-radius:6px;border:1px solid var(--border);background:transparent;color:var(--text);padding:0 10px;cursor:pointer}button.active{background:var(--accent);color:var(--bg);border-color:var(--accent)}button:hover{border-color:var(--accent)}button:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:3px}select{height:var(--ui-control-height);font-size:var(--ui-field-size);background:var(--panel);min-width:150px;max-width:100%}.controls{display:flex;align-items:center;gap:10px}
 #single-wrap[hidden]{display:none}.status{font-size:12px;margin:12px 2px;color:var(--muted)}.warning{color:var(--negative)}#retry{padding:4px 8px;margin-left:8px}
-.position-picker{position:relative}#position{min-width:150px;display:flex;justify-content:space-between;gap:18px;align-items:center;background:var(--panel)}#position::after{content:'';flex:0 0 14px;height:14px;background:center/contain no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m3 6 5 5 5-5' fill='none' stroke='%237c8394' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")}#position-list{position:absolute;top:calc(100% + 6px);left:0;min-width:100%;width:max-content;max-width:calc(100vw - 40px);max-height:320px;overflow:auto;z-index:3;background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:5px;box-shadow:0 8px 24px #0004}#position-list[hidden]{display:none}.position-group-label{font-size:10px;color:var(--muted);padding:9px 8px 5px}.position-option{display:flex;align-items:center;text-align:left;gap:18px;width:100%;border:0;border-radius:4px;padding:8px}.position-option:hover,.position-option:focus-visible{background:var(--border)}.position-check{margin-left:auto;visibility:hidden}.position-option[aria-selected=true] .position-check{visibility:visible}#benchmark-status{font-size:11px}#benchmark-retry{padding:4px 8px;margin-top:8px}#benchmark-table td small{display:block;font-size:10px;color:var(--muted);margin-top:4px}
+.position-picker{position:relative}#position{min-width:150px;display:flex;justify-content:space-between;gap:18px;align-items:center;background:var(--panel)}#position::after{content:'';flex:0 0 14px;height:14px;background:center/contain no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m3 6 5 5 5-5' fill='none' stroke='%237c8394' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")}#position-list{position:absolute;top:calc(100% + 6px);left:0;min-width:100%;width:max-content;max-width:calc(100vw - 40px);max-height:320px;overflow:auto;z-index:3;background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:5px;box-shadow:0 8px 24px #0004}#position-list[hidden]{display:none}.position-group-label{font-size:10px;color:var(--muted);padding:9px 8px 5px}.position-option{display:flex;align-items:center;text-align:left;gap:18px;width:100%;border:0;border-radius:4px;padding:8px}.position-option:hover,.position-option:focus-visible{background:var(--border)}.position-check{margin-left:auto;visibility:hidden}.position-option[aria-selected=true] .position-check{visibility:visible}#benchmark-status{font-size:11px}#benchmark-retry{padding:4px 8px;margin-top:8px}#benchmark-table td small{display:block;font-size:var(--ui-help-size);color:var(--muted);margin-top:4px}
 .stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:16px 0}.stat{padding:18px}.stat strong{font-size:24px;display:block;margin:9px 0 5px;font-variant-numeric:tabular-nums;letter-spacing:-.5px}.stat small{font-size:11px;color:var(--muted)}.positive{color:var(--positive)}.negative{color:var(--negative)}
 .card{padding:20px;margin-top:16px}.chart-head{display:flex;justify-content:space-between;align-items:start;gap:12px}h2{font-size:17px;letter-spacing:-.3px;margin:0 0 5px}.badge{font-size:11px;padding:5px 9px;border-radius:6px;border:1px solid var(--border);white-space:nowrap;color:var(--muted)}
-.legend{display:flex;flex-wrap:wrap;gap:7px;margin:16px 0 8px}.legend button{padding:6px 9px;display:flex;align-items:center;gap:7px}.legend button.off{opacity:.45}.swatch{height:9px;width:9px;border-radius:50%;display:inline-block}.chart{position:relative;height:310px;margin-top:12px}canvas{width:100%;height:100%;display:block;touch-action:pan-y}
+.legend{display:flex;flex-wrap:wrap;gap:7px;margin:16px 0 8px}.legend button{padding:0 8px;display:flex;align-items:center;gap:7px}.legend button.off{opacity:.45}.swatch{height:9px;width:9px;border-radius:50%;display:inline-block}.chart{position:relative;height:310px;margin-top:12px}canvas{width:100%;height:100%;display:block;touch-action:pan-y}
 .tooltip{position:absolute;pointer-events:none;display:none;top:10px;right:12px;background:var(--panel);border:1px solid var(--border);box-shadow:0 8px 30px #0003;border-radius:9px;padding:10px;font-size:11px;max-width:260px;z-index:1}.tooltip-row{display:flex;justify-content:space-between;gap:16px;margin-top:5px}.tooltip time{color:var(--muted)}.empty{padding:80px 16px;text-align:center;color:var(--muted)}
-.table-wrap{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:12px;font-variant-numeric:tabular-nums}th,td{padding:12px 8px;border-bottom:1px solid var(--border);text-align:left;white-space:nowrap}th{font-size:10px;color:var(--muted);font-weight:600}td button{border:0;padding:0;font-weight:600;display:flex;align-items:center;gap:8px}
+.table-wrap{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:12px;font-variant-numeric:tabular-nums}th,td{padding:12px 8px;border-bottom:1px solid var(--border);text-align:left;white-space:nowrap}th{font-size:10px;color:var(--muted);font-weight:600}td button{min-height:0;border:0;padding:0;font-weight:600;display:flex;align-items:center;gap:8px}
 @media(max-width:480px){
   .table-wrap :is(table,tbody){display:block}
   .table-wrap thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
@@ -31,7 +32,8 @@ header{margin:18px 0}h1{font-size:22px;margin:0 0 8px}p{color:var(--muted);line-
   .table-wrap td:first-child{grid-column:1/-1}
   .table-wrap td[data-label]::before{content:attr(data-label);display:block;font-size:10px;color:var(--muted);margin-bottom:3px}
 }
-.note{margin-top:18px;font-size:12px}#details{font-size:11px}.subtitle{font-size:12px}
+.note{margin-top:18px;font-size:var(--ui-help-size)}.subtitle{font-size:var(--ui-help-size)}
+summary{font-size:var(--ui-action-size);line-height:1.35;cursor:pointer}.basis-note{font-size:var(--ui-help-size);border-left:2px dashed var(--muted);padding-left:8px}
 .price-age{display:block;font-size:10px;font-weight:normal;color:var(--muted);margin-top:3px;line-height:1.4}
 #benchmark-card .chart-head{flex-wrap:wrap;align-items:center}#benchmark-card .chart-head>div:first-child{flex:1 1 300px}#benchmark-card .periods{flex:0 0 auto}
 @media(max-width:720px){.stats{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.stat{padding:12px}.stat strong{font-size:clamp(12px,3.6vw,18px)}.card{padding:14px}.chart{height:280px}.toolbar{gap:14px}.controls{width:100%;justify-content:space-between;flex-wrap:wrap}}
@@ -78,8 +80,8 @@ document.addEventListener('DOMContentLoaded',function(){
 <div class="stat"><div class="eyebrow">P&amp;L Change</div><strong id="change">—</strong><small id="period-label">Over the visible period</small><small id="period-roi" hidden></small></div>
 <div class="stat"><div class="eyebrow">Net Cash Contributed</div><strong id="capital">—</strong><small>Contributions minus withdrawals</small></div>
 </div>
-<section class="card"><div class="chart-head"><div><h2 id="value-title">Portfolio Value</h2><p class="subtitle">Deposits and withdrawals change this balance.</p></div><span class="badge">PLN</span></div><div id="legend" class="legend"></div><div class="chart"><canvas id="value-chart" role="img" aria-label="History of position values in PLN"></canvas><div class="tooltip" id="value-tip"></div></div></section>
-<section class="card"><div class="chart-head"><div><h2 id="gain-title">Profit &amp; Loss</h2><p class="subtitle">Cumulative profit including realized sales. Manual entries use the P&amp;L you recorded.</p></div><span class="badge">PLN · P&amp;L</span></div><div class="chart"><canvas id="gain-chart" role="img" aria-label="History of position profit and loss in PLN"></canvas><div class="tooltip" id="gain-tip"></div></div></section>
+<section class="card"><div class="chart-head"><div><h2 id="value-title">Portfolio Value</h2><p class="subtitle" id="value-description">Deposits and withdrawals change this balance.</p></div><span class="badge">PLN</span></div><div id="legend" class="legend"></div><div class="chart"><canvas id="value-chart" role="img" aria-label="History of position values in PLN"></canvas><div class="tooltip" id="value-tip"></div></div></section>
+<section class="card"><div class="chart-head"><div><h2 id="gain-title">Profit &amp; Loss</h2><p class="subtitle" id="gain-description">Cumulative profit, including realized sales and saved account valuations.</p></div><span class="badge">PLN · P&amp;L</span></div><p class="basis-note" id="basis-note" hidden></p><div class="chart"><canvas id="gain-chart" role="img" aria-label="History of position profit and loss in PLN"></canvas><div class="tooltip" id="gain-tip"></div></div></section>
 <section class="card" id="funding-card" hidden><details open><summary>2027 contributions · plan vs. actual</summary>
 <div class="table-wrap"><table><thead><tr><th>Month</th><th>Plan · PLN</th><th>Actual · PLN</th><th>Difference · PLN</th></tr></thead><tbody id="funding-rows"></tbody></table></div>
 <p class="hint">Actual shows gross new deposits, externally funded EDO purchases and BTC purchases. Internal transfers, PPK, interest and fees are outside this budget.</p>
@@ -153,7 +155,7 @@ function gainClass(node,n){node.classList.remove('positive','negative');if(finit
 function selected(){return positions.filter(function(p){return state.mode==='single'?p.id===state.single:state.mode==='total'||!p.hidden;});}
 function lastPoint(p){return p.data&&p.data.points.length?p.data.points[p.data.points.length-1]:null;}
 function activeSeries(){
- return selected().filter(function(p){return p.data;}).map(function(p){return {name:p.name,color:p.color,step:p.kind==='manual'||(p.kind==='strategy'&&p.account!==5&&p.account!==6),points:p.data.points,start:p.data.start?day(p.data.start):Infinity};});
+ return selected().filter(function(p){return p.data;}).map(function(p){return {name:p.name,color:p.color,step:p.kind==='manual'||(p.kind==='strategy'&&p.account!==5&&p.account!==6),points:p.data.points,start:p.data.start?day(p.data.start):Infinity,reconciliation:p.data.reconciliation};});
 }
 function totalSeries(){
  var chosen=selected();if(!chosen.length||chosen.some(function(p){return !p.data;}))return null;
@@ -276,11 +278,20 @@ function render(){
  document.querySelectorAll('[data-mode]').forEach(function(b){var a=b.dataset.mode===state.mode;b.classList.toggle('active',a);b.setAttribute('aria-pressed',String(a));});
  document.querySelectorAll('[data-range]').forEach(function(b){var a=b.dataset.range===state.range;b.classList.toggle('active',a);b.setAttribute('aria-pressed',String(a));});
  var series=activeSeries(),total=totalSeries();
- if(state.mode==='single'){series=total?[total]:series;}
  var window=timeWindow(series);renderSummary(total,window);renderLegend();renderTable(window.empty?0:window.to);renderFunding();
  el('value-title').textContent=state.mode==='single'?(selected()[0]?selected()[0].name:'Position')+' · Value':state.mode==='compare'?'Compare Position Values':'Portfolio & Position Values';
  el('gain-title').textContent=state.mode==='single'?(selected()[0]?selected()[0].name:'Position')+' · Profit & Loss':'Profit & Loss by Position';
+ var single=state.mode==='single'?selected()[0]:null;
+ el('value-description').textContent=single?.name==='XAUT-USD'?'Held ounces × XAUT price converted to PLN. Purchases increase the number of ounces.':single?.kind==='ticker'?'The market price in PLN multiplied by the number of units held.':'Deposits and withdrawals change this balance.';
+ el('gain-description').textContent=single?.kind==='ticker'?'Cumulative P&L from held and sold units.':single?'Cumulative P&L from saved account values.':'Cumulative profit, including realized sales and saved account valuations.';
  if(window.empty)series=[];
+ var notes=series.filter(function(s){return s.reconciliation&&day(s.reconciliation.date)>=window.from&&day(s.reconciliation.date)<=window.to;});
+ var note=el('basis-note');note.hidden=!notes.length;
+ if(notes.length===1&&single){
+  var correction=notes[0].reconciliation;
+  note.textContent=dateFmt.format(new Date(day(correction.date)))+' · Cost basis reconciled from '+fmt(correction.beforePLN)+' to '+fmt(correction.afterPLN)+' PLN.'
+   +(single.name==='XAUT-USD'?' Earlier P&L uses recorded estimates of the gold purchase costs.':'');
+ }else note.textContent='Dashed markers show where recorded quantities or purchase costs were reconciled.';
  draw('value-chart','value-tip',series,window,1);draw('gain-chart','gain-tip',series,window,2);
  el('details').textContent=positions.some(function(p){return p.data&&p.data.weekly;})?'Older market histories use weekly closes. The displayed amount of P&L is not an annualized or time-weighted return.':'The displayed amount of P&L is not an annualized or time-weighted return.';
  renderLoadStatus();
@@ -293,18 +304,35 @@ function draw(id,tipId,series,window,metric){
  var left=w<450?55:78,right=14,top=14,bottom=32,cw=w-left-right,ch=h-top-bottom;
  var filtered=series.map(function(s){var points=s.points.filter(function(p){return p[0]>=window.from&&p[0]<=window.to&&p[0]>=s.start;});var previous=at(s.points,window.from);if(previous&&window.from>=s.start&&(!points.length||points[0][0]>window.from))points.unshift([window.from].concat(previous.slice(1)));return Object.assign({},s,{visible:points});});
  var values=filtered.flatMap(function(s){return s.visible.map(function(p){return p[metric];}).filter(finite);});
- ctx.font='11px system-ui';ctx.fillStyle=text;
+ var font=getComputedStyle(canvas);ctx.font=font.getPropertyValue('--ui-help-size').trim()+' '+font.fontFamily;ctx.fillStyle=text;
  if(!values.length){ctx.textAlign='center';ctx.fillText('No data for the selected positions and period.',w/2,h/2);charts[id]=null;return;}
  var lo=Math.min.apply(null,values),hi=Math.max.apply(null,values);
  if(metric===2){lo=Math.min(0,lo);hi=Math.max(0,hi);}var pad=Math.max(1,(hi-lo)*.08);lo-=pad;hi+=pad;
  var x=function(t){return left+(t-window.from)/Math.max(86400000,window.to-window.from)*cw;},y=function(v){return top+(hi-v)/(hi-lo)*ch;};
  ctx.textAlign='right';for(var i=0;i<=4;i++){var yy=top+i*ch/4,v=hi-i*(hi-lo)/4;ctx.strokeStyle=grid;ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(left,yy);ctx.lineTo(w-right,yy);ctx.stroke();ctx.fillStyle=text;ctx.fillText(shortMoney.format(v),left-9,yy+4);}
  ctx.textAlign='left';ctx.fillText(dateFmt.format(new Date(window.from)),left,h-6);ctx.textAlign='right';ctx.fillText(dateFmt.format(new Date(window.to)),w-right,h-6);
+ if(metric===2){
+  var markers=new Set(filtered.filter(function(s){return s.reconciliation;}).map(function(s){return day(s.reconciliation.date);}));
+  ctx.strokeStyle=text;ctx.lineWidth=1;ctx.setLineDash([4,4]);
+  markers.forEach(function(t){if(t<window.from||t>window.to)return;ctx.beginPath();ctx.moveTo(x(t),top);ctx.lineTo(x(t),top+ch);ctx.stroke();});
+  ctx.setLineDash([]);
+ }
  filtered.forEach(function(s){
  ctx.strokeStyle=s.color;ctx.fillStyle=s.color;ctx.lineWidth=2;ctx.beginPath();var previous=null;
- s.visible.forEach(function(p){if(!finite(p[metric])){previous=null;return;}var xx=x(p[0]),yy=y(p[metric]);if(!previous)ctx.moveTo(xx,yy);else{if(s.step)ctx.lineTo(xx,y(previous[metric]));ctx.lineTo(xx,yy);}previous=p;});ctx.stroke();
- // Draw dots even for a single valuation, and mark the current endpoint.
- var valid=s.visible.filter(function(p){return finite(p[metric]);});if(valid.length){var endpoint=valid[valid.length-1];ctx.beginPath();ctx.arc(x(endpoint[0]),y(endpoint[metric]),3.4,0,Math.PI*2);ctx.fill();}
+ var adjusted=metric===2&&s.reconciliation?day(s.reconciliation.date):Infinity;
+ s.visible.forEach(function(p){
+  if(!finite(p[metric])){previous=null;return;}
+  var xx=x(p[0]),yy=y(p[metric]);
+  if(!previous||previous[0]<adjusted&&p[0]>=adjusted)ctx.moveTo(xx,yy);
+  else{if(s.step)ctx.lineTo(xx,y(previous[metric]));ctx.lineTo(xx,yy);}
+  previous=p;
+ });ctx.stroke();
+ // Mark both sides of a reconciliation when a segment contains one point.
+ var valid=s.visible.filter(function(p){return finite(p[metric]);}),endpoint=valid.at(-1);
+ if(endpoint){
+  var before=endpoint[0]>=adjusted?valid.filter(function(p){return p[0]<adjusted;}).at(-1):null;
+  (before?[before,endpoint]:[endpoint]).forEach(function(p){ctx.beginPath();ctx.arc(x(p[0]),y(p[metric]),3.4,0,Math.PI*2);ctx.fill();});
+ }
  });
  charts[id]={series:filtered,window:window,x:x,y:y,metric:metric,left:left,cw:cw,tipId:tipId};
 }
@@ -319,9 +347,13 @@ function pointer(id,event){
  var c=charts[id];if(!c)return;var canvas=el(id),rect=canvas.getBoundingClientRect(),px=Math.max(c.left,Math.min(c.left+c.cw,event.clientX-rect.left));
  var t=c.window.from+(px-c.left)/c.cw*(c.window.to-c.window.from),times=c.series.flatMap(function(s){return s.visible.map(function(p){return p[0];});});if(!times.length)return;
  var nearest=times.reduce(function(a,b){return Math.abs(b-t)<Math.abs(a-t)?b:a;});var tip=el(c.tipId);tip.replaceChildren();var date=document.createElement('time');date.textContent=dateFmt.format(new Date(nearest));tip.appendChild(date);
- c.series.forEach(function(s){var p=at(s.points,nearest);if(!p||nearest<s.start)return;var row=document.createElement('div');row.className='tooltip-row';var label=document.createElement('span');label.style.color=s.color;label.textContent=s.name;var age=priceAge(p,nearest,s.total);if(age){var detail=document.createElement('small');detail.className='price-age';detail.textContent=age;label.appendChild(detail);}var val=document.createElement('strong');val.textContent=(c.metric===2?signed(p[c.metric]):fmt(p[c.metric]))+' PLN';row.append(label,val);tip.appendChild(row);});tip.style.display='block';
+ c.series.forEach(function(s){var p=at(s.points,nearest);if(!p||nearest<s.start)return;var row=document.createElement('div');row.className='tooltip-row';var label=document.createElement('span');label.style.color=s.color;label.textContent=s.name;var age=priceAge(p,nearest,s.total);if(c.metric===2&&s.reconciliation&&day(s.reconciliation.date)===nearest)age=(age?age+' · ':'')+'Cost basis reconciled';if(age){var detail=document.createElement('small');detail.className='price-age';detail.textContent=age;label.appendChild(detail);}var val=document.createElement('strong');val.textContent=(c.metric===2?signed(p[c.metric]):fmt(p[c.metric]))+' PLN';row.append(label,val);tip.appendChild(row);});tip.style.display='block';
 }
-['value-chart','gain-chart'].forEach(function(id){el(id).addEventListener('pointermove',function(e){pointer(id,e);});el(id).addEventListener('pointerleave',function(){if(charts[id])el(charts[id].tipId).style.display='none';});});
+['value-chart','gain-chart'].forEach(function(id){
+ el(id).addEventListener('pointermove',function(e){pointer(id,e);});
+ el(id).addEventListener('click',function(e){pointer(id,e);});
+ el(id).addEventListener('pointerleave',function(e){if(e.pointerType!=='touch'&&charts[id])el(charts[id].tipId).style.display='none';});
+});
 document.querySelectorAll('[data-mode]').forEach(function(b){b.onclick=function(){state.mode=b.dataset.mode;render();};});
 document.querySelectorAll('[data-range]').forEach(function(b){b.onclick=function(){state.range=b.dataset.range;render();};});
 var groups={};positions.forEach(function(p){if(!groups[p.kind]){var group=document.createElement('div'),label=document.createElement('div');group.className='position-group';group.dataset.kind=p.kind;group.setAttribute('role','group');group.setAttribute('aria-label',p.kind==='strategy'?'Strategy accounts':p.kind==='manual'?'Savings & PPK':'Tickers');label.className='position-group-label';label.textContent=group.getAttribute('aria-label');group.appendChild(label);el('position-list').appendChild(group);groups[p.kind]=group;}var o=document.createElement('button'),name=document.createElement('span'),check=document.createElement('span');o.type='button';o.className='position-option';o.setAttribute('role','option');o.setAttribute('aria-selected',String(p.id===state.single));o.tabIndex=-1;o.dataset.position=p.id;name.textContent=p.name;check.className='position-check';check.setAttribute('aria-hidden','true');check.textContent='✓';o.append(name,check);o.onclick=function(){state.single=p.id;closePicker(true);render();};groups[p.kind].appendChild(o);});
@@ -347,7 +379,7 @@ function normalizePoints(data){var byDay=new Map();data.points.forEach(function(
 // day prevent a reload from combining histories from different saved states.
 var historyController=new AbortController(),focusBeforeLoading=null;
 var progressKey='cyd-charts-progress';
-var progressScope=finite(config.revision)&&finite(config.dayEnd)?config.revision+':'+config.dayEnd:null;
+var progressScope=finite(config.revision)&&finite(config.dayEnd)?'basis-1:'+config.revision+':'+config.dayEnd:null;
 var progressLifetime=5*60*1000;
 function readProgress(){
  if(!progressScope)return null;

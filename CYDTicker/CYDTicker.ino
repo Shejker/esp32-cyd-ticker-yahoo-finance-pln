@@ -1148,6 +1148,14 @@ void buildPortfolioPosition(const String& name, const String& kind, HistoryRespo
   response.sendContent(String("{\"ok\":") + (pricesOK ? "true" : "false")
     + ",\"weekly\":" + ((weekly || fxWeekly) ? "true" : "false")
     + ",\"start\":" + String((long long)start));
+  if (ticker && !benchmark && ticker->opening.date) {
+    const time_t date = ticker->opening.date;
+    float previousQty; double previousCost, realized;
+    calculateLedger(ticker->lots, ticker->lotCount, historyDayEnd(date), previousQty, previousCost, realized);
+    response.sendContent(String(",\"reconciliation\":{\"date\":") + String((long long)date)
+      + ",\"beforePLN\":" + String(previousCost, 2)
+      + ",\"afterPLN\":" + String(double(Money::fromCents(ticker->opening.cents)), 2) + "}");
+  }
   if (!pricesOK) {
     JsonDocument errorDoc;
     errorDoc["error"] = failure;
@@ -1862,6 +1870,7 @@ void handlePortfolio() {
   server.sendContent(String("<!DOCTYPE html><html lang='en' data-theme='")
     + (dark ? "dark" : "light") + "'>");
   server.sendContent_P(PORTFOLIO_HEAD);
+  server.sendContent_P(FORM_STYLE);
   server.sendContent_P("</head><body>");
   server.sendContent_P(PORTFOLIO_HTML);
   server.sendContent("<script type='application/json' id='portfolio-config'>" + data + "</script>");

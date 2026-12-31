@@ -74,5 +74,14 @@ int main(){
   auto live=request("ticker","BTC-USD");auto livePoints=live["points"].as<JsonArray>();
   assert(livePoints[livePoints.size()-1][3].as<time_t>()==tickerData[0].quote.asOf);
   assert(livePoints[livePoints.size()-1][4].as<time_t>()==getRateAsOf("EUR"));
+  tickerData[0].opening={now-2*86400,2,25000};
+  strategyBook.active=true;strategyBook.reconciled=tickerData[0].opening.date;
+  auto reconciled=request("ticker","BTC-USD");
+  auto checkpoint=reconciled["reconciliation"];
+  assert(checkpoint["date"].as<time_t>()==tickerData[0].opening.date);
+  assert(checkpoint["beforePLN"].as<double>()==200&&checkpoint["afterPLN"].as<double>()==250);
+  auto reconciledPoints=reconciled["points"].as<JsonArray>();
+  auto latest=reconciledPoints[reconciledPoints.size()-1];
+  assert(latest[1].as<double>()==80000&&latest[2].as<double>()==79750&&latest[5].as<double>()==250);
   puts("PASS: actual benchmark API allowlist, ticker-only timeline, PLN/FX conversion, price gaps, unavailable FX and unaffected savings history.");
 }

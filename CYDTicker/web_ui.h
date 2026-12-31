@@ -1,6 +1,7 @@
 #pragma once
 #include <Arduino.h>
 #include "browser_requests.h"
+#include "form_style.h"
 #include <WebServer.h>
 #include "tracker_script.h"
 #include "savings_ui.h"
@@ -25,46 +26,58 @@ static const char TRACKER_CSS[] PROGMEM = R"CSS(
 body{font-family:'SF Mono','Fira Mono',monospace;background:var(--bg);color:var(--text);padding:20px 14px;max-width:900px;margin:0 auto;overflow-x:hidden}
 h1{font-size:10px;letter-spacing:4px;text-transform:uppercase;color:var(--muted);margin-bottom:3px}h2{font-size:22px;font-weight:700;margin-bottom:18px}h3{font-size:10px;letter-spacing:3px;text-transform:uppercase;color:var(--muted);margin-bottom:10px}
 .card{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:16px;margin-bottom:14px}
-label{display:block;font-size:11px;color:var(--muted);margin:10px 0 3px}
-.inp{width:100%;padding:7px 9px;background:var(--input);border:1px solid var(--input-border);color:var(--text);border-radius:6px;font-family:inherit;font-size:12px;text-align:left;outline:none}.inp:focus{border-color:#0af}
-select.inp{appearance:none;padding-right:28px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m3 6 5 5 5-5' fill='none' stroke='%237c8394' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");background-position:right 9px center;background-size:14px;background-repeat:no-repeat}#manualLedger table,#livePrices table{white-space:nowrap}#manualLedger td{padding:7px 4px}#liveStatus:empty{display:none}
+label{display:block;font-size:var(--ui-label-size);line-height:1.35;color:var(--muted);margin:8px 0 3px}
+.inp{display:block;width:100%;min-width:0;max-width:100%;height:var(--ui-control-height);padding:0 8px;background:var(--input);border:1px solid var(--input-border);border-radius:6px;color:var(--text);font-family:inherit;font-size:var(--ui-field-size);font-weight:400;line-height:1.25;text-align:left;outline:none}
+.inp:focus{border-color:#0af}
+input[type=number].inp{-webkit-appearance:textfield;appearance:textfield}
+input[type=number].inp::-webkit-inner-spin-button,input[type=number].inp::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+input[type=date].inp{-webkit-appearance:none;appearance:none}
+input[type=date].inp::-webkit-date-and-time-value{min-width:0;margin:0;text-align:left}
+input[type=date].inp::-webkit-datetime-edit{padding:0}
+input[type=file].inp{line-height:calc(var(--ui-control-height) - 2px);padding:0 4px;overflow:hidden}
+input[type=file].inp::file-selector-button{height:calc(var(--ui-control-height) - 8px);padding:0 6px;margin-right:6px;font:inherit;color:inherit;background:transparent;border:1px solid var(--input-border);border-radius:4px}
+select.inp{appearance:none;padding-right:24px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m3 6 5 5 5-5' fill='none' stroke='%237c8394' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");background-position:right 7px center;background-size:12px;background-repeat:no-repeat}
+#manualLedger table,#livePrices table{white-space:nowrap}#manualLedger td{padding:7px 4px}#liveStatus:empty{display:none}
 input[type=checkbox]{width:16px;height:16px;accent-color:#0080ff}
-.hint{font-size:10px;color:var(--hint);margin-top:4px;line-height:1.5}.hint2{font-size:9px;color:var(--hint);opacity:.8}
+.hint{font-size:var(--ui-help-size);color:var(--hint);margin-top:4px;line-height:1.5}.hint2{font-size:var(--ui-help-size);color:var(--hint);opacity:.8}
 .backup-note{margin-top:8px}.backup-link{display:inline;font:inherit;line-height:inherit;vertical-align:baseline;white-space:nowrap}.backup-link:hover{text-decoration:underline}.backup-link:focus-visible{outline:1px solid #0af;outline-offset:3px}
-.backup-controls{margin-top:16px;padding-top:12px;border-top:1px solid var(--border)}.backup-controls .hint{color:inherit;opacity:.8;overflow-wrap:anywhere}.backup-downloads{font-size:11px;line-height:1.6}.backup-controls summary{margin-top:8px;font-size:11px;color:#0af;cursor:pointer}.backup-controls summary:hover{text-decoration:underline}.backup-controls summary[aria-disabled=true]{opacity:.6}.restore-fields{display:grid;grid-template-columns:minmax(120px,.8fr) minmax(0,1.2fr);gap:10px}.restore-fields>div{min-width:0}.backup-controls .row label{line-height:1.5}.backup-controls input[type=checkbox]{flex-shrink:0}.backup-controls input[type=file]{font-size:11px;padding:5px;min-width:0}.backup-controls input[type=file]::file-selector-button{font:inherit;color:inherit;background:transparent;border:1px solid var(--input-border);border-radius:4px;padding:3px 6px;margin-right:6px}#restoreSummary{margin-top:10px}#restoreStatus{margin-top:8px;line-height:1.5}#restoreStatus:empty{display:none}@media(max-width:480px){.restore-fields{grid-template-columns:minmax(0,1fr);gap:0}}
+.backup-controls{margin-top:16px;padding-top:12px;border-top:1px solid var(--border)}.backup-controls .hint{color:inherit;opacity:.8;overflow-wrap:anywhere}.backup-downloads{font-size:var(--ui-help-size);line-height:1.6}.backup-controls summary{margin-top:8px;font-size:var(--ui-action-size);color:#0af;cursor:pointer}.backup-controls summary:hover{text-decoration:underline}.backup-controls summary[aria-disabled=true]{opacity:.6}.restore-fields{display:grid;grid-template-columns:minmax(120px,.8fr) minmax(0,1.2fr);gap:10px}.restore-fields>div{min-width:0}.backup-controls .row label{line-height:1.5}.backup-controls input[type=checkbox]{flex-shrink:0}#restoreSummary{margin-top:10px}#restoreStatus{margin-top:8px;line-height:1.5}#restoreStatus:empty{display:none}@media(max-width:480px){.restore-fields{grid-template-columns:minmax(0,1fr);gap:0}}
 .row{display:flex;align-items:center;gap:8px;margin-top:10px}.row label{margin:0}
-.backup-controls .restore-confirm{display:flex;align-items:flex-start;gap:8px;margin:12px 0 10px;font-size:11px;line-height:1.6;color:inherit;cursor:pointer}.restore-confirm input[type=checkbox]{flex:0 0 16px;margin:1px 0 0}.restore-confirm span{min-width:0;opacity:.9;overflow-wrap:anywhere}#restoreApply:disabled{opacity:.45;cursor:not-allowed}
-button{margin-top:14px;width:100%;padding:12px;background:#0080ff;color:#fff;border:none;border-radius:8px;font-size:14px;font-weight:600;font-family:inherit;cursor:pointer}button:hover{background:#0062cc}
-.rm{margin:0;width:26px;padding:5px 0;font-size:11px;background:var(--remove-bg);color:var(--remove);border:1px solid var(--remove);border-radius:5px;flex-shrink:0}.rm:hover{background:var(--remove);color:#fff}
-.addbtn{margin-top:6px;width:auto;padding:7px 14px;font-size:11px;background:transparent;color:#0af;border:1px solid #0af;border-radius:5px}.addbtn:hover{background:#0af;color:#000}
+.backup-controls .restore-confirm{display:flex;align-items:flex-start;gap:8px;margin:12px 0 10px;font-size:var(--ui-label-size);line-height:1.6;color:inherit;cursor:pointer}.restore-confirm input[type=checkbox]{flex:0 0 16px;margin:1px 0 0}.restore-confirm span{min-width:0;opacity:.9;overflow-wrap:anywhere}#restoreApply:disabled{opacity:.45;cursor:not-allowed}
+button{margin-top:10px;width:100%;min-height:var(--ui-control-height);padding:0 10px;background:#0080ff;color:#fff;border:none;border-radius:6px;font-size:var(--ui-action-size);line-height:1.25;font-weight:600;font-family:inherit;cursor:pointer}button:hover{background:#0062cc}
+.rm{margin:0;width:26px;padding:0;background:var(--remove-bg);color:var(--remove);border:1px solid var(--remove);border-radius:5px;flex-shrink:0}.rm:hover{background:var(--remove);color:#fff}
+.addbtn{margin-top:6px;width:auto;padding:0 10px;background:transparent;color:#0af;border:1px solid #0af;border-radius:5px}.addbtn:hover{background:#0af;color:#000}
 .trow{display:flex;gap:6px;margin-bottom:5px;align-items:center}.trow .inp{flex:1;width:auto;min-width:0}.tidx{font-size:10px;color:var(--muted);min-width:12px;text-align:right}
 .rg{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 #manualDialog[open]{display:flex;flex-direction:column;overflow:hidden}
-#manualDialog .settings-heading,#manualSubmit{flex-shrink:0}
+#manualDialog .settings-heading,#manualSubmit{flex-shrink:0}#manualSubmit{align-self:flex-start}
 #manualContent{min-height:0;overflow-y:auto;padding:2px 3px;margin:0 -3px}
-.rb{margin:0;width:auto;padding:6px 11px;font-size:11px;font-weight:600;background:transparent;color:var(--muted);border:1px solid var(--border);border-radius:5px}.rb:hover{border-color:#0af;color:#0af}.ra{background:#0080ff!important;color:#fff!important;border-color:#0080ff!important}
+.rb{margin:0;width:auto;padding:0 8px;font-weight:600;background:transparent;color:var(--muted);border:1px solid var(--border);border-radius:5px}.rb:hover{border-color:#0af;color:#0af}.ra{background:#0080ff!important;color:#fff!important;border-color:#0080ff!important}
 .tbl-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch;max-width:100%}
 table{border-collapse:collapse;font-size:11px;width:100%}
 th{font-size:9px;letter-spacing:2px;text-transform:uppercase;color:var(--muted);text-align:left;padding:5px 2px;border-bottom:1px solid var(--border);white-space:nowrap}td{text-align:left;padding:5px 2px;border-bottom:1px solid var(--border)}
 .tnowrap{white-space:nowrap}.chg{font-size:10px;white-space:nowrap}.dellink{color:var(--remove);text-decoration:none;font-size:13px;padding:2px 6px}.editlink{color:#0af;text-decoration:none;font-size:13px;padding:2px 6px}
 .meta{font-size:11px;color:var(--muted);margin-top:6px}.meta strong{color:var(--text)}
 .pl-pos{color:#00cc44;font-weight:bold}.pl-neg{color:#ff4444;font-weight:bold}
-.night-range{display:flex;gap:12px;margin-top:8px}.night-range>div{flex:1}
-.txform{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}.txform>*{flex:1 1 46%;min-width:120px}
-.pricerow{display:flex;gap:6px}.pricerow .inp{flex:1;min-width:0}
-.fetchbtn{flex:0 0 auto;margin:0;width:auto;padding:7px 12px;font-size:11px;white-space:nowrap;background:transparent;color:#0af;border:1px solid #0af;border-radius:6px}.fetchbtn:hover{background:#0af;color:#000}
-.rmtext{flex:0 0 auto;margin:0;width:auto;padding:7px 12px;font-size:11px;white-space:nowrap;background:transparent;color:var(--remove);border:1px solid var(--remove);border-radius:6px}.rmtext:hover{background:var(--remove);color:#fff}
+.night-range{display:flex;gap:12px;margin-top:8px}.night-range>div{flex:1;min-width:0}
+.txform{display:grid;grid-template-columns:minmax(0,1.3fr) repeat(2,minmax(0,1fr)) minmax(0,1.25fr);gap:8px;margin-top:8px}.txform>*{min-width:0}
+@media(max-width:760px){.txform{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.tx-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}.tx-actions button{margin:0;width:auto}
+#fetchStatus:not(:empty){display:block;margin-top:6px}
+.pricerow{display:flex;gap:6px}.pricerow .inp{flex:1 1 0;min-width:0}
+.fetchbtn{flex:0 0 auto;margin:0;width:auto;padding:0 8px;white-space:nowrap;background:transparent;color:#0af;border:1px solid #0af;border-radius:6px}.fetchbtn:hover{background:#0af;color:#000}
+.rmtext{flex:0 0 auto;margin:0;width:auto;padding:0 8px;white-space:nowrap;background:transparent;color:var(--remove);border:1px solid var(--remove);border-radius:6px}.rmtext:hover{background:var(--remove);color:#fff}
 .trow-group{border-top:1px solid var(--border);padding-top:8px;margin-top:8px}.trow-group:first-child{border-top:none;padding-top:0;margin-top:0}
-a{color:#0af;text-decoration:none}.page-tabs{display:flex;gap:8px;margin-bottom:18px}.page-tabs a{font-size:12px;border:1px solid var(--border);border-radius:6px;padding:8px 14px}.page-tabs a[aria-current=page]{background:#0080ff;color:#fff;border-color:#0080ff}.manual-date{max-width:128px}[hidden]{display:none!important}.editlink,.dellink{width:auto;margin:0;background:none;border:none;font-weight:normal}.editlink:hover,.dellink:hover{background:none}.editlink:disabled,.dellink:disabled{opacity:.5}
+a{color:#0af;text-decoration:none}.page-tabs{display:flex;gap:8px;margin-bottom:18px}.page-tabs a{display:inline-flex;align-items:center;min-height:var(--ui-control-height);font-size:var(--ui-action-size);border:1px solid var(--border);border-radius:6px;padding:0 12px}.page-tabs a[aria-current=page]{background:#0080ff;color:#fff;border-color:#0080ff}[hidden]{display:none!important}.editlink,.dellink{width:auto;min-height:0;margin:0;background:none;border:none;font-weight:normal}.editlink:hover,.dellink:hover{background:none}.editlink:disabled,.dellink:disabled{opacity:.5}
 .settings-button{margin:0 0 0 auto;width:36px;padding:0;font-size:22px;background:transparent;color:#0af;border:1px solid var(--border);border-radius:6px}.settings-button:hover{background:transparent;border-color:#0af}dialog{margin:auto;width:calc(100% - 28px);max-width:460px;max-height:90vh;overflow:auto;padding:20px;background:var(--card);color:var(--text);border:1px solid var(--border);border-radius:10px}dialog::backdrop{background:#0009}.settings-heading{display:flex;justify-content:space-between;align-items:center;margin-bottom:18px}.settings-heading h3{margin:0}.settings-close{width:auto;margin:0;padding:4px 8px;background:transparent;color:inherit;font-size:18px}.settings-close:hover{background:transparent;color:#0af}
-.account-name{display:inline-block;max-width:100%;overflow-wrap:anywhere;border-radius:3px;color:inherit;font-weight:bold}.account-name:hover{color:#0af}.account-name:focus-visible{outline:1px solid #0af;outline-offset:2px}.account-add{display:inline-block;margin-top:10px;font-size:11px}.account-kind{display:block;font-size:9px;opacity:.6;margin-top:3px}#manualAccounts th,#manualAccounts td{padding:6px}#manualPreview{margin-top:14px;line-height:1.7;color:inherit;font-size:12px}#manualStatus{color:#e6a23c}#manualTitle{letter-spacing:1px;line-height:1.6;color:inherit}#manualDialog .hint{color:inherit;opacity:.7;font-size:11px}#manualDialog label{color:inherit;opacity:.8;font-size:12px}
+.account-name{display:inline-block;max-width:100%;overflow-wrap:anywhere;border-radius:3px;color:inherit;font-weight:bold}.account-name:hover{color:#0af}.account-name:focus-visible{outline:1px solid #0af;outline-offset:2px}.account-add{display:inline-block;margin-top:10px;font-size:var(--ui-action-size)}.account-kind{display:block;font-size:9px;opacity:.6;margin-top:3px}#manualAccounts th,#manualAccounts td{padding:6px}#manualPreview{margin-top:14px;line-height:1.7;color:inherit;font-size:12px}#manualStatus{color:#e6a23c}#manualTitle{letter-spacing:1px;line-height:1.6;color:inherit}#manualDialog .hint{color:inherit;opacity:.7}
 #manualAccounts th,#manualAccounts td{padding:8px 6px;vertical-align:top;line-height:1.4}#manualAccounts th:first-child,#manualAccounts td:first-child{padding-left:4px}#manualAccounts th:last-child,#manualAccounts td:last-child{padding-right:0}#manualAccounts th:nth-child(n+2),#manualAccounts td:nth-child(n+2){font-variant-numeric:tabular-nums}.account-kind{white-space:nowrap}
 @media(max-width:600px){#manualAccounts table,#manualAccounts tbody{display:block}#manualAccounts thead{display:none}#manualAccounts .manual-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-bottom:1px solid var(--border);padding-bottom:8px;margin-bottom:8px}#manualAccounts td{display:block;border:0;padding:5px 2px}#manualAccounts td:first-child{grid-column:1/-1}#manualAccounts td:nth-child(2)::before{content:'Balance'}#manualAccounts td:nth-child(3)::before{content:'Net contributions'}#manualAccounts td:nth-child(4)::before{content:'Profit / loss'}#manualAccounts td:nth-child(n+2):nth-child(-n+4)::before{display:block;font-size:9px;opacity:.6;margin-bottom:3px}}
 @media(max-width:600px){#manualAccounts td{padding:5px 0}}
 #manualDialog.show-ledger{max-width:660px}@media(max-width:600px){#manualLedger table,#manualLedger tbody{display:block}#manualLedger thead{display:none}#manualLedger tr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-bottom:1px solid var(--border);padding:7px 0}#manualLedger td{display:block;border:0;padding:4px 2px;white-space:normal}#manualLedger td:first-child{grid-row:1;grid-column:1}#manualLedger td:nth-child(2){grid-row:2;grid-column:1/-1;font-weight:bold}#manualLedger td:nth-child(n+3):nth-child(-n+5){grid-row:3}#manualLedger td:last-child{grid-row:1;grid-column:3;justify-self:end;padding:0}#manualLedger td:nth-child(3)::before{content:'Cash Flow'}#manualLedger td:nth-child(4)::before{content:'P&L Change'}#manualLedger td:nth-child(5)::before{content:'Balance'}#manualLedger td:nth-child(n+3):nth-child(-n+5)::before{display:block;font-size:9px;opacity:.7;margin-bottom:3px}}
 @media(max-width:480px){
   .rg{display:grid;grid-template-columns:repeat(9,minmax(0,1fr));gap:3px}
-  .rg .rb{padding:7px 0;font-size:10px;min-width:0}
+  .rg .rb{padding:0;min-width:0}
   #livePrices table{font-size:10px}
   #livePrices th{font-size:8px;letter-spacing:0;white-space:normal}
   #livePrices td{white-space:nowrap}
@@ -81,16 +94,16 @@ a{color:#0af;text-decoration:none}.page-tabs{display:flex;gap:8px;margin-bottom:
   #holdings td:first-child{grid-column:1/-1}
   #holdings td:nth-child(n+2):nth-child(-n+4){grid-column:span 2}
   #holdings td:nth-child(n+5){grid-column:span 3}
-  .txform>*{min-width:0}
 }
-#strategy-card details{margin:12px 0}#strategy-card summary{cursor:pointer;font-size:12px;padding:5px 0}#strategy-card [role=status]:empty{display:none}
-.tracker-toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:-4px 0 16px}.tracker-toolbar button,.tracker-toolbar a{margin:0;width:auto;padding:8px 11px;font-size:12px;border-radius:6px}.tracker-toolbar a{border:1px solid var(--border)}
-.text-button{font:inherit;color:#0af;background:none;margin:0;padding:0;width:auto}.text-button:hover{background:none;text-decoration:underline}
-#operationDialog .operation-choice{display:block;width:100%;margin:7px 0 0;padding:10px 12px;text-align:left;background:var(--input);color:var(--text);border:1px solid var(--input-border);font-size:12px}
-#operationDialog .operation-choice:hover,#operationDialog .operation-choice:focus-visible{border-color:#0af}.operation-choice small{display:block;margin-top:3px;color:var(--muted);font-size:10px;font-weight:400}
+#strategy-card details{margin:12px 0}#strategy-card summary{cursor:pointer;font-size:var(--ui-action-size);padding:5px 0}#strategy-card [role=status]:empty{display:none}
+.tracker-toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:-4px 0 16px}.tracker-toolbar button,.tracker-toolbar a{margin:0;width:auto;padding:0 10px;font-size:var(--ui-action-size);border-radius:6px}.tracker-toolbar a{min-height:var(--ui-control-height);display:inline-flex;align-items:center;border:1px solid var(--border)}
+.text-button{font:inherit;color:#0af;background:none;margin:0;padding:0;width:auto;min-height:0}.text-button:hover{background:none;text-decoration:underline}
+#operationDialog .operation-choice{display:block;width:100%;margin:7px 0 0;padding:10px 12px;text-align:left;background:var(--input);color:var(--text);border:1px solid var(--input-border);font-size:var(--ui-action-size)}
+#operationDialog .operation-choice:hover,#operationDialog .operation-choice:focus-visible{border-color:#0af}.operation-choice small{display:block;margin-top:3px;color:var(--muted);font-size:var(--ui-help-size);font-weight:400}
 #settingsDialog .settings-section{border-bottom:1px solid var(--border);padding:0 0 14px;margin:0 0 14px}.settings-section h3{margin-bottom:6px}#strategy-card{border-top:1px solid var(--border);margin-top:16px;padding-top:16px}
-#strategy-balances td{font-variant-numeric:tabular-nums}#transactionHistory{margin-top:18px}#transactionHistory summary{cursor:pointer;font-size:12px;margin-bottom:8px}
-.txform label{margin:0 0 3px}.txform select{min-width:0}.txform input{min-width:0}#operations-help{margin-top:10px}
+#strategy-balances td{font-variant-numeric:tabular-nums}#transactionHistory{margin-top:18px}#transactionHistory summary{cursor:pointer;font-size:var(--ui-action-size);margin-bottom:8px}
+.txform label{margin:0 0 3px}#operations-help{margin-top:10px}
+#strategy-form{max-width:520px}:is(#manualSubmit,#strategy-submit,[data-tracker-save]){width:auto}
 )CSS";
 
 static const char TRACKER_STARTUP[] PROGMEM = R"HTML(
@@ -161,7 +174,9 @@ void sendRootHtml(WebServer& server, const TrackerPage& page, SendTransactions s
     + ";--hint:" + hint + ";--remove-bg:" + rmbg + ";--remove:" + rmclr + "}";
   if (!theme.isEmpty()) server.sendContent(theme);
   server.sendContent_P(TRACKER_CSS);
-  server.sendContent_P("</style></head><body>");
+  server.sendContent_P("</style>");
+  server.sendContent_P(FORM_STYLE);
+  server.sendContent_P("</head><body>");
   server.sendContent_P(TRACKER_STARTUP);
   auto sendMarkup = [&](const String& fragment) {
     if (!fragment.isEmpty()) server.sendContent(fragment);
@@ -234,12 +249,12 @@ void sendRootHtml(WebServer& server, const TrackerPage& page, SendTransactions s
 
   server.sendContent_P("<dialog id='operationDialog' aria-labelledby='operationTitle'><div class='settings-heading'><h3 id='operationTitle'>Record operation</h3><button type='button' class='settings-close' id='operationClose' aria-label='Close operation picker'>&#10005;</button></div><button type='button' class='operation-choice' id='operationTrade'>Buy / sell a ticker<small>ETF, Bitcoin, gold or another listed position</small></button><div id='operationAccounts'></div><button type='button' class='operation-choice' id='operationCash' hidden>Cash movement<small>Deposit, withdrawal, transfer, interest or fee</small></button><button type='button' class='operation-choice' id='operationBonds' hidden>EDO bonds<small>Purchase, interest rate or redemption</small></button></dialog>");
 
-  server.sendContent_P("<section class='card' id='transactions'><h3>Transactions (Cost Basis)</h3><div id='txRows'></div><button type='button' class='addbtn' id='txAddBtn' onclick='addTxRow()'>+ Add Another</button><input type='hidden' id='txLotIdx' value=''><input type='hidden' id='txLotOrigSym' value=''><div class='row' style='width:100%;gap:8px;margin-top:10px'><button type='button' id='txSubmitBtn' style='margin-top:0;flex:1' onclick='submitTx()'>+ Add Transaction</button><button type='button' id='txCancelBtn' class='fetchbtn' hidden onclick='cancelEdit()'>Cancel</button></div><span class='hint2' id='fetchStatus' role='status'></span>");
+  server.sendContent_P("<section class='card' id='transactions'><h3>Transactions (Cost Basis)</h3><div id='txRows'></div><input type='hidden' id='txLotIdx' value=''><input type='hidden' id='txLotOrigSym' value=''><div class='tx-actions'><button type='button' id='txSubmitBtn' onclick='submitTx()'>+ Add Transaction</button><button type='button' class='addbtn' id='txAddBtn' onclick='addTxRow()'>+ Add Another</button><button type='button' id='txCancelBtn' class='fetchbtn' hidden onclick='cancelEdit()'>Cancel</button></div><span class='hint2' id='fetchStatus' role='status'></span>");
   h = F("<template id='txRowTpl'><div class='trow-group' data-idx='__IDX__'><div class='txform'><div><label for='txSym__IDX__'>Ticker</label><select class='inp' id='txSym__IDX__'>");
   h += tickerOptions;
-  h += F("</select></div><div><label for='txDate__IDX__'>Trade date</label><input class='inp' type='date' id='txDate__IDX__' required></div><div><label for='txQty__IDX__'>Quantity</label><input class='inp' type='number' id='txQty__IDX__' step='any' placeholder='Buy (+) / sell (-)' required></div><div><label for='txPrice__IDX__'>Price per unit (PLN)</label><div class='pricerow'><input class='inp' type='number' id='txPrice__IDX__' step='any' min='0' required><button type='button' class='fetchbtn' id='txFetch__IDX__' onclick='fetchHistPrice(__IDX__)'>&#8635; Fetch</button></div></div></div><div class='row' style='justify-content:space-between;margin-top:4px'><span class='hint2' id='txRowStatus__IDX__'></span><button type='button' class='rmtext' id='txRmBtn__IDX__' onclick='removeTxRow(__IDX__)'>&#10005; Remove</button></div></div></template>");
+  h += F("</select></div><div><label for='txDate__IDX__'>Trade date</label><input class='inp' type='date' id='txDate__IDX__' required></div><div><label for='txQty__IDX__'>Quantity</label><input class='inp' type='number' id='txQty__IDX__' step='any' placeholder='+ / -' required></div><div><label for='txPrice__IDX__'>Price per unit (PLN)</label><div class='pricerow'><input class='inp' type='number' id='txPrice__IDX__' step='any' min='0' required><button type='button' class='fetchbtn' id='txFetch__IDX__' onclick='fetchHistPrice(__IDX__)'>&#8635; Fetch</button></div></div></div><div class='row' style='justify-content:space-between;margin-top:4px'><span class='hint2' id='txRowStatus__IDX__'></span><button type='button' class='rmtext' id='txRmBtn__IDX__' onclick='removeTxRow(__IDX__)'>&#10005; Remove</button></div></div></template>");
   sendMarkup(h);
-  server.sendContent_P("<p class='hint' id='operations-help'>Fetch uses the closing price and exchange rate for the selected date. For IKE and OKI, record the account funding as a cash movement.</p><details id='transactionHistory' open><summary>Transaction history</summary><div class='tbl-wrap'><table><thead><tr><th>Symbol</th><th>Date</th><th>Qty</th><th>Price PLN/Unit</th><th>Total PLN</th><th></th></tr></thead><tbody>");
+  server.sendContent_P("<p class='hint' id='operations-help'>Use a negative quantity for a sale. Fetch looks up the closing price in PLN. Record IKE and OKI funding under Cash movement.</p><details id='transactionHistory' open><summary>Transaction history</summary><div class='tbl-wrap'><table><thead><tr><th>Symbol</th><th>Date</th><th>Qty</th><th>Price PLN/Unit</th><th>Total PLN</th><th></th></tr></thead><tbody>");
   sendTransactions();
   server.sendContent_P("</tbody></table></div></details><div class='hint backup-note'>Keep a copy of your transactions outside the device. <a class='backup-link' href='/api/transactions' download='transactions.json' aria-label='Download Transactions Backup'>Download Backup</a></div></section>");
 
