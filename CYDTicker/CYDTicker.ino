@@ -1516,7 +1516,7 @@ void drawHeader(bool spinnerOnly = false) {
     tft.drawRoundRect(Display::switchLeft, 2, switchWidth, HEADER_H - 4, 4, C_LABEL());
     tft.setTextColor(C_TEXT(), C_PANEL());
     tft.setTextDatum(MC_DATUM);
-    tft.drawString(viewMode == VIEW_GRID ? "BALANCES" : "Quotes", Display::switchLeft + switchWidth / 2, cy, 2);
+    tft.drawString(viewMode == VIEW_GRID ? "BALANCES" : "QUOTES", Display::switchLeft + switchWidth / 2, cy, 2);
   }
 
   // Fetch spinner updates only its local area
