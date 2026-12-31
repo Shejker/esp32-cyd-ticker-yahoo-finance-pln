@@ -15,18 +15,20 @@ static const char STRATEGY_HTML[] PROGMEM = R"HTML(
 <div class="tbl-wrap"><table><thead><tr><th>Account</th><th>Balance PLN</th><th>P&amp;L PLN</th></tr></thead><tbody id="strategy-balances"></tbody></table></div>
 <details><summary>Monthly plan and January transfers</summary>
 <div class="tbl-wrap"><table><thead><tr><th>Allocation</th><th>Monthly PLN</th></tr></thead><tbody id="strategy-plan"></tbody></table></div>
-<div class="tbl-wrap"><table><thead><tr><th>January · Toyota Bank</th><th>Planned PLN</th><th>Recorded PLN</th><th>Status</th></tr></thead><tbody id="strategy-january"></tbody></table></div>
+<div class="tbl-wrap strategy-ledger"><table><caption>January transfers · Toyota Bank</caption><thead><tr><th>Destination</th><th>Planned PLN</th><th>Recorded PLN</th><th>Status</th></tr></thead><tbody id="strategy-january"></tbody></table></div>
 <p class="hint">PPK is outside the budget. Gold and Toyota Bank have no monthly allocation.</p>
 </details>
 <details id="strategy-entry"><summary>Record completed operation</summary>
 <form id="strategy-form">
 <label for="strategy-kind">Operation</label><select class="inp" id="strategy-kind"></select>
-<div class="night-range">
+<div class="field-pair">
 <div id="strategy-source-group"><label for="strategy-source">From</label><select class="inp" id="strategy-source"></select></div>
 <div id="strategy-destination-group"><label for="strategy-destination">To</label><select class="inp" id="strategy-destination"></select></div>
 </div>
-<label for="strategy-date" id="strategy-date-label">Posting date</label><input class="inp" type="date" id="strategy-date" required min="2027-01-01">
-<label for="strategy-amount" id="strategy-amount-label">Amount PLN</label><input class="inp" type="number" id="strategy-amount" step="0.01" min="0" max="100000000" required>
+<div class="field-pair">
+<div id="strategy-date-group"><label for="strategy-date" id="strategy-date-label">Posting date</label><input class="inp" type="date" id="strategy-date" required min="2027-01-01"></div>
+<div id="strategy-amount-group"><label for="strategy-amount" id="strategy-amount-label">Amount PLN</label><input class="inp" type="number" id="strategy-amount" step="0.01" min="0" max="100000000" required></div>
+</div>
 <div id="strategy-bond-fields" hidden>
 <label for="strategy-series">EDO issue (MMYY)</label><input class="inp" id="strategy-series" type="text" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" placeholder="0137">
 </div>
@@ -37,11 +39,11 @@ static const char STRATEGY_HTML[] PROGMEM = R"HTML(
 <button type="submit" id="strategy-submit">Save completed operation</button>
 </form></details>
 <details id="strategy-bonds" hidden><summary>EDO issues and accrued interest</summary>
-<div class="tbl-wrap"><table><thead><tr><th>Issue / purchase</th><th>Account</th><th>First year</th><th>Principal PLN</th><th>Accrued PLN</th><th>Value PLN</th></tr></thead><tbody id="strategy-bond-rows"></tbody></table></div>
+<div class="tbl-wrap strategy-ledger"><table><thead><tr><th>Issue / purchase</th><th>Account</th><th>First year</th><th>Principal PLN</th><th>Accrued PLN</th><th>Value PLN</th></tr></thead><tbody id="strategy-bond-rows"></tbody></table></div>
 <p class="hint">Estimated gross value from saved annual rates. Enter each new published rate when available. Record the net amount received on full redemption.</p>
 </details>
 <details id="strategy-history" hidden><summary>Completed operations</summary>
-<div class="tbl-wrap"><table><thead><tr><th>Date</th><th>Operation</th><th>From</th><th>To</th><th>Amount / rate</th></tr></thead><tbody id="strategy-history-rows"></tbody></table></div>
+<div class="tbl-wrap strategy-ledger"><table><thead><tr><th>Date</th><th>Operation</th><th>From</th><th>To</th><th>Amount / rate</th></tr></thead><tbody id="strategy-history-rows"></tbody></table></div>
 <button type="button" class="addbtn" id="strategy-undo">Undo last saved operation</button>
 </details>
 <p class="hint"><a href="/api/strategy-backup" download="strategy-2027.json">Download strategy backup</a></p>
@@ -58,7 +60,14 @@ const money=new Intl.NumberFormat('pl-PL',{minimumFractionDigits:2,maximumFracti
 const warsaw=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Warsaw'});
 const pln=cents=>money.format(cents/100), date=stamp=>warsaw.format(stamp*1000);
 let model,busy=false,retry;
-function table(id,rows){const body=el(id);body.replaceChildren();for(const values of rows){const row=body.insertRow();values.forEach(value=>{row.insertCell().textContent=value;});}}
+function table(id,rows){
+ const body=el(id),head=body.closest('table').tHead.rows[0].cells;
+ body.replaceChildren();
+ for(const values of rows){
+  const row=body.insertRow();
+  values.forEach((value,i)=>{const cell=row.insertCell();cell.textContent=value;cell.dataset.label=head[i].textContent;});
+ }
+}
 function options(id,values,labels){const select=el(id),previous=select.value;
  select.replaceChildren(...values.map((value,i)=>new Option(labels[i],value)));
  if(values.some(value=>String(value)===previous))select.value=previous;
@@ -70,7 +79,7 @@ function fields(){
  accountOptions('source',from);accountOptions('destination',to);
  if(kind===2&&el('source').value===el('destination').value)el('destination').selectedIndex=1;
  show('source-group','source',!!from.length,true);show('destination-group','destination',!!to.length,true);
- show('date-label','date',kind!==6,true);show('amount-label','amount',kind!==6,true);
+ show('date-group','date',kind!==6,true);show('amount-group','amount',kind!==6,true);
  el('amount').step=kind===5?'100':'0.01';el('amount').min=kind===7?'0':kind===5?'100':'0.01';
  show('bond-fields','series',kind===5,true);show('rate-group','rate',kind===5||kind===6,true);
  show('period-group','period',kind===6,true);show('bond-link','lot',kind>=6,true);

@@ -64,7 +64,11 @@ el('settingsClose').onclick=function(){el('settingsDialog').close();};
       for(const quote of data.rows){
         const row=priceRows.get(quote.symbol),holding=holdingRows.get(quote.symbol);
         if(row){
-          row.cells[1].textContent=(quote.currency||'')+number(quote.price)+(quote.cached?' (cached)':'');
+          row.cells[1].textContent=(quote.currency||'')+number(quote.price);
+          if(quote.cached){
+            const qualifier=document.createElement('span');
+            qualifier.className='hint2';qualifier.textContent=' (cached)';row.cells[1].appendChild(qualifier);
+          }
           signed(row.cells[2],quote.pct,'%');
           if(Number.isFinite(quote.pct)&&quote.pct!==0)row.cells[2].prepend(quote.pct>0?'▲ ':'▼ ');
           row.cells[3].textContent=number(quote.value);signed(row.cells[4],quote.periodPL);

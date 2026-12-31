@@ -512,7 +512,21 @@ async function browserTests(){
     assert.equal(new Set(transactionSizing.fonts).size,1);
     assert.ok(transactionSizing.contained&&transactionSizing.gridColumns.length===2);
     await page.setViewportSize({width:320,height:640});
+    assert.ok(await page.locator('#txPrice0').evaluate(price=>{
+      const fetch=document.getElementById('txFetch0');
+      const quantity=document.getElementById('txQty0');
+      const priceBox=price.getBoundingClientRect();
+      return price.offsetWidth>=120&&fetch.getBoundingClientRect().top>=priceBox.bottom+4
+        &&Math.abs(quantity.getBoundingClientRect().top-priceBox.top)<1;
+    }),'The price fits a full quote and aligns with quantity on a narrow phone');
     await page.locator('#settingsOpen').click();
+    assert.ok(await page.locator('.settings-content').evaluate(content=>{
+      const close=document.getElementById('settingsClose').getBoundingClientRect().top;
+      content.scrollTop=content.scrollHeight;
+      const fixed=content.scrollTop>0&&document.getElementById('settingsClose').getBoundingClientRect().top===close;
+      content.scrollTop=0;
+      return fixed;
+    }),'Settings can scroll independently of its close button');
     assert.equal(await page.locator('#rg').evaluate(group=>{
       const buttons=Array.from(group.querySelectorAll('button'));
       return buttons.length===9&&buttons.every(button=>button.offsetTop===buttons[0].offsetTop)
@@ -775,6 +789,15 @@ async function browserTests(){
     assert.match(await strategyPage.locator('#value-description').textContent(),/Held ounces/);
     assert.equal((await strategyPage.locator('#value').textContent()).replace(/\s/g,''),'1150,00PLN');
     assert.equal((await strategyPage.locator('#gain').textContent()).replace(/\s/g,''),'-350,00PLN');
+    await strategyPage.setViewportSize({width:320,height:640});
+    const chartControlsFit=await strategyPage.locator('.toolbar').evaluate(toolbar=>{
+      const oneRow=selector=>{
+        const buttons=Array.from(toolbar.querySelectorAll(selector));
+        return buttons.every(button=>Math.abs(button.getBoundingClientRect().top-buttons[0].getBoundingClientRect().top)<1);
+      };
+      return oneRow('[data-mode]')&&oneRow('[data-range]')&&toolbar.scrollWidth<=toolbar.clientWidth;
+    });
+    assert.ok(chartControlsFit,'Chart modes and ranges each occupy a single row on a narrow phone');
     assert.deepEqual(strategyErrors,[]);
     await strategyPage.close();
     console.log('PASS: full-screen Charts lock through the last benchmark, reload without duplicate quote cycles or completed positions, error recovery and year filters.');
