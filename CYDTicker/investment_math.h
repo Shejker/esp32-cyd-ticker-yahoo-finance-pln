@@ -234,11 +234,17 @@ inline bool parseFiniteNumber(const char* s, float& out) {
   return true;
 }
 
+struct PositionOpening { time_t date = 0; float qty = 0; int64_t cents = 0; };
+
 inline void calculateLedger(const Lot* lots, int count, time_t at,
-                            float& qty, double& cost, double& realized) {
+                            float& qty, double& cost, double& realized, PositionOpening opening = {}) {
   qty = 0; cost = 0; realized = 0;
+  time_t checkpoint = opening.date ? historyDayEnd(opening.date) : 0;
   for (int k = 0; k < count && lots[k].ts <= at; ++k) {
     const Lot& lot = lots[k];
+    if (checkpoint && lot.ts > checkpoint) {
+      qty = opening.qty; cost = double(Money::fromCents(opening.cents)); checkpoint = 0;
+    }
     if (lot.qty >= 0) {
       qty += lot.qty;
       cost += static_cast<double>(lot.qty) * lot.pricePLN;
@@ -250,14 +256,18 @@ inline void calculateLedger(const Lot* lots, int count, time_t at,
       qty = std::max(0.0f, qty - sold);
     }
   }
+  if (checkpoint && checkpoint <= at) {
+    qty = opening.qty; cost = double(Money::fromCents(opening.cents));
+  }
 }
 
-inline bool validLotSequence(const Lot* lots, int count) {
+inline bool validLotSequence(const Lot* lots, int count, PositionOpening opening = {}) {
   double qty = 0;
-  time_t previous = 0;
+  time_t previous = 0, checkpoint = opening.date ? historyDayEnd(opening.date) : 0;
   for (int i = 0; i < count; ++i) {
     if (lots[i].ts <= 0 || lots[i].ts < previous || !std::isfinite(lots[i].qty)
         || !std::isfinite(lots[i].pricePLN) || lots[i].qty == 0 || lots[i].pricePLN < 0) return false;
+    if (checkpoint && lots[i].ts > checkpoint) { qty = opening.qty; checkpoint = 0; }
     double before = qty;
     qty += lots[i].qty;
     // A relative tolerance absorbs float rounding but never permits a small

@@ -3,7 +3,7 @@
 #include <Arduino.h>
 #include <WebServer.h>
 #include <ArduinoJson.h>
-#include "../CYDTicker/investment_math.h"
+#include "../CYDTicker/strategy_store.h"
 #include <cassert>
 #include <memory>
 #include <vector>
@@ -16,6 +16,8 @@ void xSemaphoreTake(int,int){} void xSemaphoreGive(int){}
 #include "portfolio-models-under-test.h"
 TickerState tickerData[MAX_TICKERS]{};int tickerCount=1;
 ManualAsset manualAssets[MAX_MANUAL_ASSETS]{};int manualCount=1;
+Strategy::Book strategyBook;
+#include "../CYDTicker/strategy_firmware.h"
 std::vector<std::string> requests;
 bool failFX=false,missingFirst=false;
 int getIndexBySym(const String& sym){for(int i=0;i<tickerCount;++i)if(tickerData[i].sym==sym)return i;return -1;}

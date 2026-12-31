@@ -35,26 +35,55 @@ header{margin:18px 0}h1{font-size:22px;margin:0 0 8px}p{color:var(--muted);line-
 .price-age{display:block;font-size:10px;font-weight:normal;color:var(--muted);margin-top:3px;line-height:1.4}
 #benchmark-card .chart-head{flex-wrap:wrap;align-items:center}#benchmark-card .chart-head>div:first-child{flex:1 1 300px}#benchmark-card .periods{flex:0 0 auto}
 @media(max-width:720px){.stats{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.stat{padding:12px}.stat strong{font-size:clamp(12px,3.6vw,18px)}.card{padding:14px}.chart{height:280px}.toolbar{gap:14px}.controls{width:100%;justify-content:space-between;flex-wrap:wrap}}
+body:has(#charts-loading:not([hidden])){overflow:hidden;overscroll-behavior:none}
+#charts-loading[hidden],#spinner[hidden]{display:none}
+#charts-loading{position:fixed;inset:0;display:grid;place-items:center;z-index:10;padding:16px;background:var(--bg);background:color-mix(in srgb,var(--bg) 88%,transparent);text-align:center;outline:none}
+.loading-panel{width:min(100%,360px);padding:26px 20px;background:var(--panel);border:1px solid var(--border);border-radius:10px}
+.loading-panel h2{margin:14px 0 6px}.loading-panel p{margin:6px 0 0}.loading-panel a{display:inline-block;margin-top:12px}.loading-panel a[hidden]{display:none}
+.loading-wheel{display:block;width:40px;height:40px;margin:auto;border:3px solid var(--border);border-top-color:var(--accent);border-right-color:var(--accent);border-radius:50%;animation:loading-turn .8s linear infinite}
+@keyframes loading-turn{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.loading-wheel{animation:none}}
+#chart-year{min-width:0}
 </style>
 )PORTFOLIO";
 
 static const char PORTFOLIO_HTML[] PROGMEM = R"PORTFOLIO(
+<div id="charts-loading" role="dialog" aria-modal="true" aria-labelledby="load-title" tabindex="-1">
+<div class="loading-panel">
+<span id="spinner" class="loading-wheel" aria-hidden="true"></span><h2 id="load-title">Loading charts</h2>
+<p id="load-stage" role="status">Connecting to the ESP32. This can take a moment.</p>
+<a id="load-reload" href="/portfolio" hidden>Reload Charts</a>
+<noscript><p>Charts requires JavaScript.</p><a href="/">Tracker</a></noscript>
+</div></div>
+<script>
+document.addEventListener('DOMContentLoaded',function(){
+ if(document.documentElement.dataset.chartsReady==='true')return;
+ document.getElementById('spinner').hidden=true;
+ document.getElementById('load-title').textContent='Charts could not start';
+ document.getElementById('load-stage').textContent='The page did not finish loading.';
+ document.getElementById('load-reload').hidden=false;
+});
+</script>
+<main id="charts-content" inert aria-busy="true">
 <nav class="page-tabs" aria-label="Pages"><a href="/">Tracker</a><a href="/portfolio" aria-current="page">Charts</a></nav>
 <header><h1>Portfolio Charts</h1><p>Select a position or compare your portfolio. Values and profit are shown separately in PLN.</p></header>
 <div class="toolbar">
 <div class="tabs" aria-label="View"><button data-mode="total" class="active" aria-pressed="true">Total Portfolio</button><button data-mode="compare" aria-pressed="false">Compare Positions</button><button data-mode="single" aria-pressed="false">Single Position</button></div>
 <div class="controls"><div id="single-wrap" class="position-picker" hidden><button id="position" type="button" aria-label="Position" aria-haspopup="listbox" aria-expanded="false" aria-controls="position-list">Select Position</button><div id="position-list" role="listbox" aria-label="Position" hidden></div></div>
-<div class="periods" aria-label="Period"><button data-range="30">1M</button><button data-range="90">3M</button><button data-range="180">6M</button><button data-range="ytd" title="January 1 to the latest valuation">YTD</button><button data-range="365">1Y</button><button data-range="all" class="active" aria-pressed="true">ALL</button></div></div>
+<select id="chart-year" aria-label="Calendar year"><option value="all">All years</option></select><div class="periods" aria-label="Period"><button data-range="30">1M</button><button data-range="90">3M</button><button data-range="180">6M</button><button data-range="ytd" title="January 1 to the latest valuation">YTD</button><button data-range="365">1Y</button><button data-range="all" class="active" aria-pressed="true">ALL</button></div></div>
 </div>
 <div class="status" role="status" aria-live="polite"><span id="status">Loading saved positions…</span><button id="retry" hidden>Retry failed positions</button></div>
 <div class="stats">
 <div class="stat"><div class="eyebrow">Current Value</div><strong id="value">—</strong><small id="scope">All positions</small></div>
 <div class="stat"><div class="eyebrow">Cumulative P&amp;L</div><strong id="gain">—</strong><small>Profit from recorded transactions</small></div>
-<div class="stat"><div class="eyebrow">P&amp;L Change</div><strong id="change">—</strong><small id="period-label">Over the visible period</small></div>
+<div class="stat"><div class="eyebrow">P&amp;L Change</div><strong id="change">—</strong><small id="period-label">Over the visible period</small><small id="period-roi" hidden></small></div>
 <div class="stat"><div class="eyebrow">Net Cash Contributed</div><strong id="capital">—</strong><small>Contributions minus withdrawals</small></div>
 </div>
 <section class="card"><div class="chart-head"><div><h2 id="value-title">Portfolio Value</h2><p class="subtitle">Deposits and withdrawals change this balance.</p></div><span class="badge">PLN</span></div><div id="legend" class="legend"></div><div class="chart"><canvas id="value-chart" role="img" aria-label="History of position values in PLN"></canvas><div class="tooltip" id="value-tip"></div></div></section>
 <section class="card"><div class="chart-head"><div><h2 id="gain-title">Profit &amp; Loss</h2><p class="subtitle">Cumulative profit including realized sales. Manual entries use the P&amp;L you recorded.</p></div><span class="badge">PLN · P&amp;L</span></div><div class="chart"><canvas id="gain-chart" role="img" aria-label="History of position profit and loss in PLN"></canvas><div class="tooltip" id="gain-tip"></div></div></section>
+<section class="card" id="funding-card" hidden><details open><summary>2027 contributions · plan vs. actual</summary>
+<div class="table-wrap"><table><thead><tr><th>Month</th><th>Plan · PLN</th><th>Actual · PLN</th><th>Difference · PLN</th></tr></thead><tbody id="funding-rows"></tbody></table></div>
+<p class="hint">Actual shows gross new deposits, externally funded EDO purchases and BTC purchases. Internal transfers, PPK, interest and fees are outside this budget.</p>
+<p class="hint" id="oki-average"></p></details></section>
 <section class="card" id="benchmark-card"><div class="chart-head"><div><h2>Tickers vs. Benchmarks</h2><p class="subtitle">Your tickers only, including crypto and gold. Savings and PPK are excluded.</p></div><div class="periods" aria-label="Benchmark Period"><button type="button" data-range="30">1M</button><button type="button" data-range="90">3M</button><button type="button" data-range="180">6M</button><button type="button" data-range="ytd" title="January 1 to the latest valuation">YTD</button><button type="button" data-range="365">1Y</button><button type="button" data-range="all" class="active" aria-pressed="true">ALL</button></div></div><p id="benchmark-period"></p><div class="table-wrap"><table id="benchmark-table"><thead><tr><th>Portfolio / ETF</th><th>Value · PLN</th><th id="benchmark-gain-heading">P&amp;L · PLN</th><th id="benchmark-return-heading">Return · %</th><th>Portfolio Lead · PLN</th></tr></thead><tbody id="benchmarks"></tbody></table></div><p id="benchmark-status" role="status" aria-live="polite">Loading benchmark prices…</p><button id="benchmark-retry" hidden>Retry Benchmarks</button><p class="note">Uses the same period as the charts. For shorter periods, each ETF starts with your tickers' opening value and follows the same purchases and sale withdrawals. ALL starts with the first recorded purchase. P&amp;L excludes added capital; Return = period P&amp;L / (opening value + purchases), not an annualized or time-weighted return. Fractional ETF units and PLN exchange rates are used; period boundaries use available samples. No extra fees or taxes are assumed; cash dividends on your tickers are excluded. Positive Portfolio Lead means your tickers did better.</p></section>
 <section class="card"><div class="chart-head"><div><h2>Position Breakdown</h2><p class="subtitle">Select a name to inspect it. Values below use the latest available date.</p></div></div><div class="table-wrap"><table><thead><tr><th>Position</th><th>Value · PLN</th><th>P&amp;L · PLN</th><th>Net Cash · PLN</th><th>History From</th></tr></thead><tbody id="breakdown"></tbody></table></div></section>
 <p class="note">Market history uses recorded buy/sell quantities, closing prices and historical PLN exchange rates. P&amp;L includes realized gains from recorded sales and unrealized gains on remaining holdings. Fees count only if included in your PLN unit price; cash dividends are not tracked automatically. Manual valuations stay constant until your next entry; missing market data appears as a gap.</p>
@@ -70,11 +99,11 @@ var config=JSON.parse(document.getElementById('portfolio-config').textContent);
 var palette=['#45b6fe','#a78bfa','#f8b84e','#4dd6a1','#f778a1','#57d5da','#e2d06b','#abdc72','#fb9062','#91a1f8','#d789df','#66c5a2'];
 var colorOrder=config.positions.map(function(p){return p.kind+'|'+p.name;}).sort();
 var positions=config.positions.map(function(p,i){p.id=i;p.color=palette[colorOrder.indexOf(p.kind+'|'+p.name)%palette.length];p.data=null;p.error='';p.hidden=false;return p;});
-var state={mode:'total',range:'all',single:positions.length?positions[0].id:0,busy:false};
+var state={mode:'total',range:'all',year:'all',single:positions.length?positions[0].id:0};
 var query=new URLSearchParams(location.search),requested=positions.find(function(p){return p.name===query.get('name')&&p.kind===query.get('kind');});
 if(requested){state.mode='single';state.single=requested.id;}
 var charts={};var el=function(id){return document.getElementById(id);};
-var benchmarks=[{name:'S&P 500',symbol:'SXR8.DE',data:null,error:''},{name:'FTSE All-World',symbol:'VWCE.DE',data:null,error:''}],benchmarkBusy=false;
+var benchmarks=[{name:'S&P 500',symbol:'SXR8.DE',data:null,error:''},{name:'FTSE All-World',symbol:'VWCE.DE',data:null,error:''}];
 var money=new Intl.NumberFormat('pl-PL',{minimumFractionDigits:2,maximumFractionDigits:2});
 var shortMoney=new Intl.NumberFormat('en',{notation:'compact',maximumFractionDigits:1});
 var dateFmt=new Intl.DateTimeFormat('en-GB',{timeZone:'UTC',day:'2-digit',month:'short',year:'2-digit'});
@@ -83,6 +112,7 @@ function day(ts){var d=warsaw.formatToParts(new Date(ts*1000)),parts={};d.forEac
 function fmt(n){return n===null||!Number.isFinite(n)?'—':money.format(n);}
 function signed(n){return n===null||!Number.isFinite(n)?'—':(n>0?'+':'')+fmt(n);}
 function finite(n){return typeof n==='number'&&Number.isFinite(n);}
+var quoteError='',loading=false;
 var cashFlows=(config.cashFlows||[]).map(function(f){return [day(f[0]),f[1]];}).sort(function(a,b){return a[0]-b[0];});
 // Benchmark math: pure functions also exercised by the native test runner.
 function benchmarkCash(flows,until){
@@ -123,14 +153,14 @@ function gainClass(node,n){node.classList.remove('positive','negative');if(finit
 function selected(){return positions.filter(function(p){return state.mode==='single'?p.id===state.single:state.mode==='total'||!p.hidden;});}
 function lastPoint(p){return p.data&&p.data.points.length?p.data.points[p.data.points.length-1]:null;}
 function activeSeries(){
- return selected().filter(function(p){return p.data;}).map(function(p){return {name:p.name,color:p.color,step:p.kind==='manual',points:p.data.points,start:p.data.start?day(p.data.start):Infinity};});
+ return selected().filter(function(p){return p.data;}).map(function(p){return {name:p.name,color:p.color,step:p.kind==='manual'||(p.kind==='strategy'&&p.account!==5&&p.account!==6),points:p.data.points,start:p.data.start?day(p.data.start):Infinity};});
 }
 function totalSeries(){
  var chosen=selected();if(!chosen.length||chosen.some(function(p){return !p.data;}))return null;
  var times=Array.from(new Set(chosen.flatMap(function(p){return p.data.points.map(function(q){return q[0];});}))).sort(function(a,b){return a-b;});
  var cursors=chosen.map(function(){return -1;});
- var points=times.map(function(t){var value=0,gain=0,valid=true,priceDate=0,fxDate=0;chosen.forEach(function(p,i){while(cursors[i]+1<p.data.points.length&&p.data.points[cursors[i]+1][0]<=t)cursors[i]++;var q=cursors[i]>=0?p.data.points[cursors[i]]:null;if(q){if(!finite(q[1])||!finite(q[2]))valid=false;else{value+=q[1];gain+=q[2];if(q[3]>0)priceDate=priceDate?Math.min(priceDate,q[3]):q[3];if(q[4]>0)fxDate=fxDate?Math.min(fxDate,q[4]):q[4];}}});return [t,valid?value:null,valid?gain:null,priceDate,fxDate];});
- return {name:state.mode==='single'?chosen[0].name:state.mode==='compare'?'Selected total':'Total portfolio',color:state.mode==='single'?chosen[0].color:getComputedStyle(document.documentElement).getPropertyValue('--text').trim(),step:chosen.every(function(p){return p.kind==='manual';}),points:points,start:Math.min.apply(null,chosen.map(function(p){return p.data.start?day(p.data.start):Infinity;})),total:state.mode!=='single'};
+ var points=times.map(function(t){var value=0,gain=0,capital=0,capitalKnown=true,valid=true,priceDate=0,fxDate=0;chosen.forEach(function(p,i){while(cursors[i]+1<p.data.points.length&&p.data.points[cursors[i]+1][0]<=t)cursors[i]++;var q=cursors[i]>=0?p.data.points[cursors[i]]:null;if(q){if(finite(q[5]))capital+=q[5];else capitalKnown=false;if(!finite(q[1])||!finite(q[2]))valid=false;else{value+=q[1];gain+=q[2];if(q[3]>0)priceDate=priceDate?Math.min(priceDate,q[3]):q[3];if(q[4]>0)fxDate=fxDate?Math.min(fxDate,q[4]):q[4];}}});return [t,valid?value:null,valid?gain:null,priceDate,fxDate,capitalKnown?capital:null];});
+ return {name:state.mode==='single'?chosen[0].name:state.mode==='compare'?'Selected total':'Total portfolio',color:state.mode==='single'?chosen[0].color:getComputedStyle(document.documentElement).getPropertyValue('--text').trim(),step:chosen.every(function(p){return p.kind!=='ticker';}),points:points,start:Math.min.apply(null,chosen.map(function(p){return p.data.start?day(p.data.start):Infinity;})),total:state.mode!=='single'};
 }
 function rangeStart(until,range){
  // Timeline dates are Warsaw calendar days encoded as UTC midnight.
@@ -139,39 +169,61 @@ function rangeStart(until,range){
 function timeWindow(series){
  var points=series.flatMap(function(s){return s.points;}),now=day(Date.now()/1000);
  var last=points.length?Math.max.apply(null,points.map(function(p){return p[0];})):now;
+ var yearStart=state.year==='all'?-Infinity:Date.UTC(Number(state.year),0,1);
+ if(state.year!=='all')last=Math.min(last,Date.UTC(Number(state.year),11,31));
  var start=state.range==='all'?Math.min.apply(null,series.map(function(s){return s.start;})):rangeStart(last,state.range);
  if(!Number.isFinite(start))start=last;
- return {from:start,to:last};
+ return {from:Math.min(last,Math.max(start,yearStart)),to:last,yearStart:yearStart,empty:last<yearStart};
 }
 function at(points,t){var last=null;for(var i=0;i<points.length&&points[i][0]<=t;i++)last=points[i];return last;}
+function periodROI(points,from,to){
+ if(!points.length||from>to)return null;
+ var first=at(points,from),last=at(points,to);
+ if(!last||!finite(last[1])||(first&&(!finite(first[1])||!finite(first[5]))))return null;
+ var baseline=first?first[1]:0, capital=first?first[5]:0, weighted=0, net=0, span=to-from;
+ for(var p of points){
+  if(p[0]<=from||p[0]>to)continue;
+  if(!finite(p[5]))return null;
+  var flow=p[5]-capital;capital=p[5];net+=flow;
+  weighted+=flow*(span>0?(to-p[0])/span:0);
+ }
+ return baseline+weighted>0.005?(last[1]-baseline-net)/(baseline+weighted)*100:null;
+}
 function renderSummary(total,window){
- var last=total&&total.points.length?total.points[total.points.length-1]:null;
+ var last=total&&!window.empty?at(total.points,window.to):null;
  el('value').textContent=last&&finite(last[1])?fmt(last[1])+' PLN':'—';el('gain').textContent=last&&finite(last[2])?signed(last[2])+' PLN':'—';gainClass(el('gain'),last?last[2]:null);
  el('capital').textContent=last&&finite(last[1])&&finite(last[2])?fmt(last[1]-last[2])+' PLN':'—';
- var first=total?at(total.points,window.from):null;
+ var opening=window.from===window.yearStart||(state.range==='all'&&state.year==='all')?window.from-86400000:window.from;
+ var first=total?at(total.points,opening):null;
  if(!first&&total&&total.points.length)first=total.points[0];
  var change=first&&last&&finite(first[2])&&finite(last[2])?last[2]-first[2]:null;
  el('change').textContent=finite(change)?signed(change)+' PLN':'—';gainClass(el('change'),change);
  el('scope').textContent=state.mode==='single'?(selected()[0]?selected()[0].name:'No position'):state.mode==='compare'?'Selected positions':'All positions';
- el('period-label').textContent=dateFmt.format(new Date(window.from))+' — '+dateFmt.format(new Date(window.to));
+ el('period-label').textContent=window.empty?'No valuations in '+state.year:dateFmt.format(new Date(window.from))+' — '+dateFmt.format(new Date(window.to));
+ var roi=total&&config.strategy&&!window.empty?periodROI(total.points,opening,window.to):null;
+ el('period-roi').hidden=!config.strategy;el('period-roi').textContent=' · Modified Dietz ROI: '+(finite(roi)?signed(roi)+'%':'—');
 }
 function renderLegend(){
  el('legend').replaceChildren();
- positions.forEach(function(p){if(state.mode==='single'&&p.id!==state.single)return;var b=document.createElement('button');b.type='button';b.className=p.hidden&&state.mode==='compare'?'off':'';b.setAttribute('aria-pressed',String(!(p.hidden&&state.mode==='compare')));var dot=document.createElement('span');dot.className='swatch';dot.style.background=p.color;b.appendChild(dot);b.appendChild(document.createTextNode(p.name));b.onclick=function(){if(state.mode==='compare'){p.hidden=!p.hidden;render();}else{state.mode='single';state.single=p.id;render();}};el('legend').appendChild(b);});
+ positions.forEach(function(p){if(state.mode==='single'&&p.id!==state.single)return;var b=document.createElement('button');b.type='button';b.className=p.hidden&&state.mode==='compare'?'off':'';b.setAttribute('aria-pressed',String(!(p.hidden&&state.mode==='compare')));var dot=document.createElement('span');dot.className='swatch';dot.style.background=p.color;b.appendChild(dot);b.appendChild(document.createTextNode(p.name+(p.legacy?' · Legacy':'')));b.onclick=function(){if(state.mode==='compare'){p.hidden=!p.hidden;render();}else{state.mode='single';state.single=p.id;render();}};el('legend').appendChild(b);});
 }
-function renderTable(){
+function renderTable(until){
  el('breakdown').replaceChildren();
- positions.forEach(function(p){var q=lastPoint(p),tr=document.createElement('tr'),name=document.createElement('td'),b=document.createElement('button'),dot=document.createElement('span');dot.className='swatch';dot.style.background=p.color;b.appendChild(dot);b.appendChild(document.createTextNode(p.name));b.onclick=function(){state.mode='single';state.single=p.id;render();window.scrollTo({top:0,behavior:'smooth'});};name.appendChild(b);tr.appendChild(name);
+ positions.forEach(function(p){var q=p.data?at(p.data.points,until):null,tr=document.createElement('tr'),name=document.createElement('td'),b=document.createElement('button'),dot=document.createElement('span');dot.className='swatch';dot.style.background=p.color;b.appendChild(dot);b.appendChild(document.createTextNode(p.name+(p.legacy?' · Legacy':'')));b.onclick=function(){state.mode='single';state.single=p.id;render();window.scrollTo({top:0,behavior:'smooth'});};name.appendChild(b);tr.appendChild(name);
  [q?fmt(q[1]):'—',q?signed(q[2]):'—',q&&finite(q[1])&&finite(q[2])?fmt(q[1]-q[2]):'—',p.data&&p.data.start?dateFmt.format(new Date(day(p.data.start))):'—'].forEach(function(v,i){var td=document.createElement('td');td.dataset.label=['Value · PLN','P&L · PLN','Net Cash · PLN','History From'][i];td.textContent=v;if(i===1&&q)gainClass(td,q[2]);tr.appendChild(td);});el('breakdown').appendChild(tr);});
 }
 function renderBenchmarks(){
  var tickers=positions.filter(function(p){return p.kind==='ticker';}),ends=[];
  tickers.forEach(function(p){var q=lastPoint(p);if(q)ends.push(q[0]);});
  benchmarks.forEach(function(b){if(b.data&&b.data.points.length)ends.push(b.data.points[b.data.points.length-1][0]);});
- var until=ends.length?Math.min.apply(null,ends):day(Date.now()/1000),cash=benchmarkCash(cashFlows,until);
+ var until=ends.length?Math.min.apply(null,ends):day(Date.now()/1000);
+ if(state.year!=='all')until=Math.min(until,Date.UTC(Number(state.year),11,31));
+ var cash=benchmarkCash(cashFlows,until);
  el('benchmarks').replaceChildren();
+ if(state.year!=='all'&&until<Date.UTC(Number(state.year),0,1)){el('benchmark-period').textContent='';el('benchmark-status').textContent='No valuations in '+state.year+'.';el('benchmark-retry').hidden=true;return;}
  if(!tickers.length||!cash.invested){el('benchmark-period').textContent='';el('benchmark-status').textContent='Record ticker purchases in the tracker to compare performance.';el('benchmark-retry').hidden=true;return;}
  var from=state.range==='all'?cashFlows[0][0]:Math.max(cashFlows[0][0],rangeStart(until,state.range)),limited=from>cashFlows[0][0];
+ if(state.year!=='all'){from=Math.max(from,Date.UTC(Number(state.year),0,1)-86400000);limited=from>cashFlows[0][0];}
  var opening=limited?tickerTotalsAt(tickers,from):{value:0,gain:0},period=limited?periodCash(cashFlows,from,until):cash;
  el('benchmark-period').textContent=dateFmt.format(new Date(from))+' — '+dateFmt.format(new Date(until))+(limited?' · Opening value: '+(opening?fmt(opening.value):'—')+' PLN · Purchases: ':' · Total purchases: ')+fmt(period.invested)+' PLN';
  el('benchmark-gain-heading').textContent=limited?'Period P&L · PLN':'P&L · PLN';el('benchmark-return-heading').textContent=limited?'Period Return · %':'Return · %';
@@ -184,9 +236,9 @@ function renderBenchmarks(){
   [r?fmt(r.value):'—',r?signed(r.gain):'—',r&&finite(r.returnPct)?signed(r.returnPct)+'%':'—',finite(lead)?signed(lead):'—'].forEach(function(value,k){var cell=document.createElement('td');cell.dataset.label=['Value · PLN','P&L · PLN','Return · %','Portfolio Lead · PLN'][k];cell.textContent=value;if(k===1&&r)gainClass(cell,r.gain);if(k===2&&r)gainClass(cell,r.returnPct);if(k===3)gainClass(cell,lead);tr.appendChild(cell);});el('benchmarks').appendChild(tr);
  });
  var weekly=benchmarks.some(function(b){return b.data&&b.data.weekly;});
- el('benchmark-status').textContent=benchmarkBusy?'Loading benchmark prices…':errors.length?errors.join(' '):benchmarks.some(function(b){return !b.data;})?'Waiting for benchmark prices…':'Same cash flows compared in PLN.';
+ el('benchmark-status').textContent=errors.length?errors.join(' '):benchmarks.some(function(b){return !b.data;})?'Waiting for benchmark prices…':'Same cash flows compared in PLN.';
  if(weekly)el('benchmark-status').textContent+=' Older benchmark prices use weekly closes; transaction-date estimates are approximate.';
- el('benchmark-status').classList.toggle('warning',!benchmarkBusy&&!!errors.length);el('benchmark-retry').hidden=!benchmarks.some(function(b){return b.error||b.failed;});el('benchmark-retry').disabled=benchmarkBusy||state.busy;
+ el('benchmark-status').classList.toggle('warning',!!errors.length);el('benchmark-retry').hidden=!benchmarks.some(function(b){return b.error||b.failed;});
 }
 function closePicker(focus){el('position-list').hidden=true;el('position').setAttribute('aria-expanded','false');if(focus)el('position').focus();}
 function openPicker(){el('position-list').hidden=false;el('position').setAttribute('aria-expanded','true');var option=el('position-list').querySelector('[aria-selected=true]')||el('position-list').querySelector('[role=option]');if(option)option.focus();}
@@ -195,15 +247,40 @@ function renderPicker(){
  el('position-list').querySelectorAll('[role=option]').forEach(function(option){option.setAttribute('aria-selected',String(Number(option.dataset.position)===state.single));});
  if(state.mode!=='single')closePicker(false);
 }
+function renderFunding(){
+ var show=config.strategy&&(state.year==='all'||Number(state.year)===config.strategyYear);
+ el('funding-card').hidden=!show;if(!show)return;
+ var body=el('funding-rows'),plan=config.plan.reduce(function(total,row){return total+row[2];},0),actual=Array(12).fill(0);
+ for(var record of config.contributions||[]){
+  var d=new Date(day(record[0]));
+  if(d.getUTCFullYear()===config.strategyYear&&[0,2,3,4,5].includes(record[1]))actual[d.getUTCMonth()]+=record[2];
+ }
+ body.replaceChildren();
+ function add(label,target,value){var row=body.insertRow();[label,fmt(target/100),fmt(value/100),signed((value-target)/100)].forEach(function(text,index){var td=row.insertCell();td.textContent=text;td.dataset.label=['Month','Plan · PLN','Actual · PLN','Difference · PLN'][index];});}
+ var monthFmt=new Intl.DateTimeFormat('en',{month:'long',timeZone:'UTC'});
+ actual.forEach(function(value,m){add(monthFmt.format(Date.UTC(config.strategyYear,m,1)),plan,value);});
+ add('Annual total',12*plan,actual.reduce(function(a,b){return a+b;},0));
+ var start=Date.UTC(config.strategyYear,0,1),until=Math.min(day(Date.now()/1000),Date.UTC(config.strategyYear,11,31));
+ var tracked=positions.filter(function(p){return p.account===6||(p.account===4&&p.kind==='ticker');}),savings=tracked.find(function(p){return p.account===6;});
+ var count=0,total=0,saved=0,complete=savings&&tracked.every(function(p){return p.data&&!p.error;});
+ if(complete)for(var d=start;d<=until;d+=86400000){
+  var values=tracked.map(function(p){var point=at(p.data.points,d);return point?point[1]:0;});
+  if(values.some(function(value){return !finite(value);})) {complete=false;break;}
+  total+=values.reduce(function(balance,value){return balance+value;},0);saved+=values[tracked.indexOf(savings)];count++;
+ }
+ el('oki-average').textContent='OKI estimated daily averages · '+(complete&&count?'tracked assets '+fmt(total/count)+' / '+fmt(config.okiThreshold/100)+' PLN, savings '+fmt(saved/count)+' / '+fmt(config.okiSavingsThreshold/100)+' PLN.':'awaiting valuations for '+config.strategyYear+'.')+' Uses saved EDO and sampled ETF values. Confirm tax eligibility and use institution valuations for tax reporting.';
+}
 function render(){
+ if(loading)return;
  el('single-wrap').hidden=state.mode!=='single';renderPicker();
  document.querySelectorAll('[data-mode]').forEach(function(b){var a=b.dataset.mode===state.mode;b.classList.toggle('active',a);b.setAttribute('aria-pressed',String(a));});
  document.querySelectorAll('[data-range]').forEach(function(b){var a=b.dataset.range===state.range;b.classList.toggle('active',a);b.setAttribute('aria-pressed',String(a));});
  var series=activeSeries(),total=totalSeries();
  if(state.mode==='single'){series=total?[total]:series;}
- var window=timeWindow(series);renderSummary(total,window);renderLegend();renderTable();
+ var window=timeWindow(series);renderSummary(total,window);renderLegend();renderTable(window.empty?0:window.to);renderFunding();
  el('value-title').textContent=state.mode==='single'?(selected()[0]?selected()[0].name:'Position')+' · Value':state.mode==='compare'?'Compare Position Values':'Portfolio & Position Values';
  el('gain-title').textContent=state.mode==='single'?(selected()[0]?selected()[0].name:'Position')+' · Profit & Loss':'Profit & Loss by Position';
+ if(window.empty)series=[];
  draw('value-chart','value-tip',series,window,1);draw('gain-chart','gain-tip',series,window,2);
  el('details').textContent=positions.some(function(p){return p.data&&p.data.weekly;})?'Older market histories use weekly closes. The displayed amount of P&L is not an annualized or time-weighted return.':'The displayed amount of P&L is not an annualized or time-weighted return.';
  renderLoadStatus();
@@ -217,7 +294,7 @@ function draw(id,tipId,series,window,metric){
  var filtered=series.map(function(s){var points=s.points.filter(function(p){return p[0]>=window.from&&p[0]<=window.to&&p[0]>=s.start;});var previous=at(s.points,window.from);if(previous&&window.from>=s.start&&(!points.length||points[0][0]>window.from))points.unshift([window.from].concat(previous.slice(1)));return Object.assign({},s,{visible:points});});
  var values=filtered.flatMap(function(s){return s.visible.map(function(p){return p[metric];}).filter(finite);});
  ctx.font='11px system-ui';ctx.fillStyle=text;
- if(!values.length){ctx.textAlign='center';ctx.fillText(state.busy?'Loading history…':'No data for the selected positions and period.',w/2,h/2);charts[id]=null;return;}
+ if(!values.length){ctx.textAlign='center';ctx.fillText('No data for the selected positions and period.',w/2,h/2);charts[id]=null;return;}
  var lo=Math.min.apply(null,values),hi=Math.max.apply(null,values);
  if(metric===2){lo=Math.min(0,lo);hi=Math.max(0,hi);}var pad=Math.max(1,(hi-lo)*.08);lo-=pad;hi+=pad;
  var x=function(t){return left+(t-window.from)/Math.max(86400000,window.to-window.from)*cw;},y=function(v){return top+(hi-v)/(hi-lo)*ch;};
@@ -247,51 +324,149 @@ function pointer(id,event){
 ['value-chart','gain-chart'].forEach(function(id){el(id).addEventListener('pointermove',function(e){pointer(id,e);});el(id).addEventListener('pointerleave',function(){if(charts[id])el(charts[id].tipId).style.display='none';});});
 document.querySelectorAll('[data-mode]').forEach(function(b){b.onclick=function(){state.mode=b.dataset.mode;render();};});
 document.querySelectorAll('[data-range]').forEach(function(b){b.onclick=function(){state.range=b.dataset.range;render();};});
-var groups={};positions.forEach(function(p){if(!groups[p.kind]){var group=document.createElement('div'),label=document.createElement('div');group.className='position-group';group.dataset.kind=p.kind;group.setAttribute('role','group');group.setAttribute('aria-label',p.kind==='manual'?'Savings & PPK':'Tickers');label.className='position-group-label';label.textContent=group.getAttribute('aria-label');group.appendChild(label);el('position-list').appendChild(group);groups[p.kind]=group;}var o=document.createElement('button'),name=document.createElement('span'),check=document.createElement('span');o.type='button';o.className='position-option';o.setAttribute('role','option');o.setAttribute('aria-selected',String(p.id===state.single));o.tabIndex=-1;o.dataset.position=p.id;name.textContent=p.name;check.className='position-check';check.setAttribute('aria-hidden','true');check.textContent='✓';o.append(name,check);o.onclick=function(){state.single=p.id;closePicker(true);render();};groups[p.kind].appendChild(o);});
+var groups={};positions.forEach(function(p){if(!groups[p.kind]){var group=document.createElement('div'),label=document.createElement('div');group.className='position-group';group.dataset.kind=p.kind;group.setAttribute('role','group');group.setAttribute('aria-label',p.kind==='strategy'?'Strategy accounts':p.kind==='manual'?'Savings & PPK':'Tickers');label.className='position-group-label';label.textContent=group.getAttribute('aria-label');group.appendChild(label);el('position-list').appendChild(group);groups[p.kind]=group;}var o=document.createElement('button'),name=document.createElement('span'),check=document.createElement('span');o.type='button';o.className='position-option';o.setAttribute('role','option');o.setAttribute('aria-selected',String(p.id===state.single));o.tabIndex=-1;o.dataset.position=p.id;name.textContent=p.name;check.className='position-check';check.setAttribute('aria-hidden','true');check.textContent='✓';o.append(name,check);o.onclick=function(){state.single=p.id;closePicker(true);render();};groups[p.kind].appendChild(o);});
 el('position').onclick=function(){if(el('position-list').hidden)openPicker();else closePicker(false);};
 el('position').onkeydown=function(event){if(event.key==='ArrowDown'||event.key==='ArrowUp'){event.preventDefault();openPicker();}};
 el('position-list').onkeydown=function(event){var options=Array.from(this.querySelectorAll('[role=option]')),index=options.indexOf(document.activeElement);if(event.key==='Escape'){event.preventDefault();closePicker(true);}else if(['ArrowDown','ArrowUp','Home','End'].includes(event.key)){event.preventDefault();var next=event.key==='Home'?0:event.key==='End'?options.length-1:(index+(event.key==='ArrowDown'?1:-1)+options.length)%options.length;if(options[next])options[next].focus();}else if(event.key==='Tab')closePicker(false);};
 document.addEventListener('click',function(event){if(!el('single-wrap').contains(event.target))closePicker(false);});
 var resizeTimer;window.addEventListener('resize',function(){clearTimeout(resizeTimer);resizeTimer=setTimeout(render,100);});
 function renderLoadStatus(){
- if(state.busy)return;
  var failed=positions.filter(function(p){return p.error;}),selectedFailed=selected().filter(function(p){return p.error;});
  el('status').textContent=selectedFailed.length?'Could not load '+selectedFailed.map(function(p){return p.name+' ('+p.error+')';}).join('; ')+'. Totals remain unavailable until all selected positions load.':failed.length?'Selected history loaded. Some other positions failed; you can retry them.':positions.length?'History loaded · '+positions.length+' positions. Select a line label or a position name to explore.':'Add a transaction or a savings/PPK valuation in the tracker to start.';
- el('status').classList.toggle('warning',!!selectedFailed.length);el('retry').hidden=!failed.length;el('retry').disabled=benchmarkBusy;
+ el('status').classList.toggle('warning',!!selectedFailed.length||!!quoteError);if(quoteError)el('status').textContent+=' '+quoteError;el('retry').hidden=!failed.length&&!quoteError;
 }
-function normalizePoints(data){var byDay=new Map();data.points.forEach(function(q){byDay.set(day(q[0]),[day(q[0]),q[1],q[2],q[3]||0,q[4]||0]);});data.points=Array.from(byDay.values()).sort(function(a,b){return a[0]-b[0];});return data;}
-var historyController=new AbortController(),resumeHistory=false;
+function updateYears(){
+ var select=el('chart-year'),years=new Set(config.strategy?[2026,config.strategyYear]:[]);
+ positions.forEach(function(p){if(!p.data||!p.data.start)return;var first=new Date(day(p.data.start)).getUTCFullYear(),end=new Date(p.data.points.at(-1)?.[0]||day(Date.now()/1000)).getUTCFullYear();for(var y=first;y<=end;y++)years.add(y);});
+ var values=Array.from(years).sort(function(a,b){return b-a;});
+ select.replaceChildren(new Option('All years','all'),...values.map(function(y){return new Option(String(y),String(y));}));select.value=state.year;
+}
+el('chart-year').onchange=function(){state.year=this.value;state.range='all';render();};
+function normalizePoints(data){var byDay=new Map();data.points.forEach(function(q){byDay.set(day(q[0]),[day(q[0]),q[1],q[2],q[3]||0,q[4]||0,finite(q[5])?q[5]:null]);});data.points=Array.from(byDay.values()).sort(function(a,b){return a[0]-b[0];});return data;}
+// Keep only the current, unfinished load in this tab. The revision and market
+// day prevent a reload from combining histories from different saved states.
+var historyController=new AbortController(),focusBeforeLoading=null;
+var progressKey='cyd-charts-progress';
+var progressScope=finite(config.revision)&&finite(config.dayEnd)?config.revision+':'+config.dayEnd:null;
+var progressLifetime=5*60*1000;
+function readProgress(){
+ if(!progressScope)return null;
+ try{
+  var saved=JSON.parse(sessionStorage.getItem(progressKey));
+  if(saved&&saved.scope===progressScope&&saved.started>Date.now()-progressLifetime&&saved.data)return saved;
+ }catch(error){}
+ return null;
+}
+var progress=readProgress();
+function rememberProgress(){
+ if(!progressScope)return;
+ try{sessionStorage.setItem(progressKey,JSON.stringify(progress));}catch(error){}
+}
+function finishProgress(){
+ progress=null;
+ try{sessionStorage.removeItem(progressKey);}catch(error){}
+}
+function historyKey(kind,name){return kind+':'+name;}
+function restoreHistory(item,kind,name){
+ var saved=progress?.data[historyKey(kind,name)];
+ if(saved&&Array.isArray(saved.points))item.data=saved;
+}
+positions.forEach(function(p){restoreHistory(p,p.kind,p.name);});
+benchmarks.forEach(function(b){restoreHistory(b,'benchmark',b.symbol);});
+function beginProgress(){
+ if(progress)return;
+ progress={scope:progressScope,started:Date.now(),quotes:0,data:{}};
+ positions.forEach(function(p){if(p.data&&!p.error)progress.data[historyKey(p.kind,p.name)]=p.data;});
+ benchmarks.forEach(function(b){if(b.data&&!b.error&&!b.failed)progress.data[historyKey('benchmark',b.symbol)]=b.data;});
+ rememberProgress();
+}
 window.addEventListener('pagehide',function(){historyController.abort();});
 window.addEventListener('pageshow',function(event){
- if(!event.persisted)return;
+ if(!event.persisted||!historyController.signal.aborted)return;
  historyController=new AbortController();
- if(state.busy||benchmarkBusy)resumeHistory=true;else load();
+ if(!loading)load();
 });
-function resumeAfterNavigation(){if(resumeHistory){resumeHistory=false;load();}}
-async function loadBenchmarks(){
- var signal=historyController.signal;
- if(benchmarkBusy||state.busy||!cashFlows.length||signal.aborted)return;benchmarkBusy=true;render();
- for(var i=0;i<benchmarks.length;i++){var b=benchmarks[i];if(b.data&&!b.error&&!b.failed)continue;
-  try{var result=await requestJson('/api/portfolio-position?kind=benchmark&name='+encodeURIComponent(b.symbol),{signal:signal}),r=result.response,data=result.data;if(!r.ok||!data.ok)throw new Error(data.error||'ETF or FX prices unavailable (HTTP '+r.status+')');b.data=normalizePoints(data);b.error='';}
-  catch(error){if(signal.aborted)break;b.data=null;b.error=error.message;}render();
+function setLoading(active){
+ if(active&&!el('charts-loading').contains(document.activeElement))focusBeforeLoading=document.activeElement;
+ el('charts-content').inert=active;
+ el('charts-content').setAttribute('aria-busy',String(active));
+ el('charts-loading').hidden=!active;
+ if(active)el('charts-loading').focus({preventScroll:true});
+ else if(focusBeforeLoading?.isConnected&&!focusBeforeLoading.hidden){
+  focusBeforeLoading.focus({preventScroll:true});
  }
- benchmarkBusy=false;render();resumeAfterNavigation();
 }
-async function load(){
- var signal=historyController.signal;
- if(state.busy||benchmarkBusy||signal.aborted)return;state.busy=true;el('retry').hidden=true;render();
- // Saved account history needs no Yahoo requests. Show it first, and give a
- // directly selected position priority so unrelated tickers cannot delay it.
- var order=positions.slice().sort(function(a,b){var rank=function(p){return state.mode==='single'&&p.id===state.single?0:p.kind==='manual'?1:2;};return rank(a)-rank(b)||a.id-b.id;});
- for(var i=0;i<order.length;i++){
- var p=order[i];if(p.data&&!p.error)continue;el('status').textContent='Loading '+p.name+' · '+(i+1)+' / '+positions.length;
- try{var result=await requestJson('/api/portfolio-position?kind='+encodeURIComponent(p.kind)+'&name='+encodeURIComponent(p.name),{signal:signal}),r=result.response,data=result.data;if(!r.ok||!data.ok)throw new Error(data.error||'Historical price or FX data unavailable (HTTP '+r.status+')');
- p.data=normalizePoints(data);p.error='';}
- catch(error){if(signal.aborted)break;p.data=null;p.error=error.message;}render();
+function loadingStage(message){el('load-stage').textContent=message;}
+async function fetchPosition(item,kind,name,signal){
+ try{
+  var result=await requestJson('/api/portfolio-position?kind='+encodeURIComponent(kind)+'&name='+encodeURIComponent(name),{signal:signal});
+  if(!result.response.ok||!result.data.ok)throw new Error(result.data.error||'Historical data unavailable (HTTP '+result.response.status+')');
+  if(signal.aborted)return;
+  item.data=normalizePoints(result.data);item.error='';
+  progress.data[historyKey(kind,name)]=item.data;rememberProgress();
+ }catch(error){if(!signal.aborted){item.data=null;item.error=error.message;}}
+}
+async function loadBenchmarks(signal){
+ if(!cashFlows.length)return;
+ for(var i=0;i<benchmarks.length&&!signal.aborted;i++){
+  var b=benchmarks[i];if(b.data&&!b.error&&!b.failed)continue;
+  loadingStage('Loading '+b.name+' benchmark · '+(i+1)+' / '+benchmarks.length);
+  await fetchPosition(b,'benchmark',b.symbol,signal);
  }
- state.busy=false;render();if(signal.aborted)resumeAfterNavigation();else await loadBenchmarks();
 }
-el('retry').onclick=load;el('benchmark-retry').onclick=loadBenchmarks;load();
+async function refreshQuotes(signal){
+ if(progress.quotes===2||signal.aborted)return;
+ quoteError='';loadingStage('Refreshing market quotes…');
+ try{
+  if(progress.quotes===0){
+   var start=await requestJson('/refresh?format=json',{signal:signal});
+   if(!start.response.ok)throw new Error('Could not start quote refresh.');
+   progress.quotes=1;rememberProgress();
+  }
+  var deadline=Date.now()+90000;
+  while(!signal.aborted){
+   if(Date.now()>deadline)throw new Error('Quote refresh timed out.');
+   var result=await requestJson('/api/live-prices',{signal:signal});
+   if(!result.response.ok)throw new Error(result.data.error||'Live quotes are unavailable.');
+   if(!result.data.refreshing){
+    var failed=(result.data.rows||[]).filter(function(row){return row.price==null||row.cached||row.currency;});
+    if(failed.length)throw new Error('Quotes unavailable or cached: '+failed.map(function(row){return row.symbol;}).join(', ')+'.');
+    progress.quotes=2;rememberProgress();break;
+   }
+   await new Promise(function(resolve){setTimeout(resolve,1000);});
+  }
+ }catch(error){if(!signal.aborted){quoteError=error.message;progress.quotes=0;rememberProgress();}}
+}
+async function loadPositions(signal){
+ // Saved accounts are read before any Yahoo requests. This also keeps their
+ // responses from competing for heap space with the live quote TLS connection.
+ var rank=function(p){return p.kind==='ticker'?2:state.mode==='single'&&p.id===state.single?0:1;};
+ var order=positions.slice().sort(function(a,b){return rank(a)-rank(b)||a.id-b.id;});
+ var refreshed=false;
+ for(var i=0;i<order.length&&!signal.aborted;i++){
+  var p=order[i];if(p.data&&!p.error)continue;
+  if(p.kind==='ticker'&&config.strategy&&!refreshed){await refreshQuotes(signal);refreshed=true;}
+  if(signal.aborted)break;
+  loadingStage('Loading '+p.name+' · '+(i+1)+' / '+positions.length);
+  await fetchPosition(p,p.kind,p.name,signal);
+ }
+ if(config.strategy&&!refreshed&&!signal.aborted)await refreshQuotes(signal);
+}
+async function load(benchmarksOnly=false){
+ var signal=historyController.signal;
+ if(loading||signal.aborted)return;
+ loading=true;beginProgress();setLoading(true);
+ try{
+  if(!benchmarksOnly)await loadPositions(signal);
+  if(!signal.aborted)await loadBenchmarks(signal);
+ }finally{
+  loading=false;
+  if(!signal.aborted){finishProgress();setLoading(false);updateYears();render();}
+  else if(signal!==historyController.signal)load(benchmarksOnly);
+ }
+}
+el('retry').onclick=function(){load();};el('benchmark-retry').onclick=function(){load(true);};
+document.documentElement.dataset.chartsReady='true';load();
 })();
 </script></body></html>
 )PORTFOLIO";

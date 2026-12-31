@@ -95,5 +95,38 @@ int main(){
     for(int k=0;k<MAX_MANUAL_SNAPSHOTS;++k)assert(recordManualValuation(manualAssets[i],parseCalendarDate("2026-01-01")+k*86400,Money::fromCents(123456789+k),Money::fromCents(126277+k)));}
   assert(savePrefs()&&loadPersistentState()&&tickerCount==8&&manualCount==4&&tickerData[7].lotCount==60&&manualAssets[3].historyCount==60);
   assert(prefs.data==originalNvs);
+  // Savings changes and the dated holdings correction share one atomic snapshot.
+  const time_t closing = parseCalendarDate("2026-12-30"), january = parseCalendarDate("2027-01-15");
+  using namespace Strategy;
+  tickerCount=1;tickerData[0]=TickerState{};tickerData[0].sym="WEBN.DE";
+  tickerData[0].lots[0]={parseCalendarDate("2026-01-01"),10,100,nextLotId++};
+  tickerData[0].lots[1]={january,2,100,nextLotId++};tickerData[0].lotCount=2;
+  tickerData[0].opening={closing,9,110000};refreshHoldings(tickerData[0]);
+  strategyBook.active=true;strategyBook.reconciled=closing;strategyBook.ikeOpening=-3010;
+  auto record=[&](Operation op) {strategyBook.operations.push_back(op);assert(validOperation(strategyBook.operations,strategyBook.operations.size()-1));};
+  record({january,2500000,0,137,535,0,BondBuy,Toyota,OkiEDO});
+  record({january,2699100,0,0,0,0,Transfer,Toyota,VW});
+  record({january,900,0,0,0,0,Fee,Toyota,Outside});
+  record({january,250825,0,0,0,0,Deposit,Outside,IKE});
+  const time_t end=historyDayEnd(january);
+  assert(strategyBalanceAt(Toyota,end).value==-5200000&&strategyBalanceAt(Toyota,end).gain==-900);
+  assert(strategyBalanceAt(OkiEDO,end).value==2500000&&strategyBalanceAt(VW,end).value==2699100);
+  assert(strategyBalanceAt(IKE,end).value==227815);
+  const time_t oneYear=anniversary(january,1);
+  assert(bondValue(strategyBook.operations,0,oneYear)==2633750);
+  bool rateMissing=false;
+  assert(bondValue(strategyBook.operations,0,oneYear+5*86400,&rateMissing)==2633750&&rateMissing);
+  record({oneYear,0,1,0,400,2,BondRate,OkiEDO,Outside});
+  assert(bondValue(strategyBook.operations,0,anniversary(january,2))==2739000);
+  calculateLedger(tickerData[0].lots,2,historyDayEnd(closing-86400),quantity,cost,realized,tickerData[0].opening);
+  assert(quantity==10&&cost==1000);
+  calculateLedger(tickerData[0].lots,2,end,quantity,cost,realized,tickerData[0].opening);
+  assert(quantity==11&&cost==1300);
+  assert(savePrefs());strategyBook=Book{};tickerData[0].opening={};
+  assert(loadPersistentState()&&strategyBook.operations.size()==5&&tickerData[0].opening.cents==110000);
+  {MutationGuard mutation;mutation.captureStrategy();strategyBook.operations.pop_back();
+   LittleFS.failWrite=true;String message;bool ok=true;mutation.commit(ok,message);LittleFS.failWrite=false;
+   assert(!ok&&strategyBook.operations.size()==5);}
+  puts("PASS: 2027 transfers, nominal EDO and interest, IKE cash, dated holdings reconciliation and storage rollback.");
   puts("PASS: actual transaction IDs, duplicate/lost-response retries, stale edits/pages, real persistence rollback, settings rollback, integer money and reboot round-trip of IDs/receipts/tiny quantities.");
 }

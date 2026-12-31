@@ -11,6 +11,28 @@ var editVersion='';
 if(config.storageWritable===false)el('manualGlobalStatus').textContent='Storage is unavailable. This is a read-only recovery view; download both JSON backups before changing the filesystem or partitions.';
 else if(config.storageRecovered)el('manualGlobalStatus').textContent='A damaged storage snapshot was detected. The last valid backup was loaded; verify your latest transactions and account updates before saving again.';
 el('settingsOpen').onclick=function(){el('settingsDialog').showModal();};
+el('manageTickers').onclick=function(){
+  el('settingsDialog').showModal();
+  el('tl').querySelector('input')?.focus();
+};
+(function operationPicker(){
+  const dialog=el('operationDialog'),openButton=el('operationOpen');
+  openButton.onclick=()=>dialog.showModal();
+  el('operationClose').onclick=()=>dialog.close();
+  el('operationTrade').onclick=()=>{dialog.close();el('txRows').querySelector('select')?.focus();};
+  const accounts=(config.manual||[]).filter(account=>!account.legacy);
+  function accountAction(title,detail,action){
+    const button=document.createElement('button'), caption=document.createElement('small');
+    button.className='operation-choice';button.type='button';button.textContent=title;caption.textContent=detail;
+    button.append(caption);button.onclick=()=>{dialog.close();action();};el('operationAccounts').append(button);
+  }
+  accounts.forEach(account=>accountAction(account.name,account.kind==='ppk'?'Contributions and valuation':'Deposit, interest or balance',
+    ()=>el('manualRows').querySelector('[data-account-id="'+account.id+'"]').click()));
+  if(!accounts.length&&(config.manual||[]).length<4)accountAction('Add savings / PPK','Open a manual account',()=>el('manualAdd').click());
+  document.addEventListener('strategy-available',event=>{el('operationCash').hidden=el('operationBonds').hidden=!event.detail;});
+  function recordStrategy(kind){dialog.close();document.dispatchEvent(new CustomEvent('record-strategy-operation',{detail:kind}));}
+  el('operationCash').onclick=()=>recordStrategy('cash');el('operationBonds').onclick=()=>recordStrategy('bonds');
+})();
 el('settingsClose').onclick=function(){el('settingsDialog').close();};
 (function livePrices(){
   const status=el('liveStatus'),button=el('forceLiveRefresh');
@@ -48,7 +70,7 @@ el('settingsClose').onclick=function(){el('settingsDialog').close();};
           row.cells[3].textContent=number(quote.value);signed(row.cells[4],quote.periodPL);
         }
         if(holding){
-          if(Number.isFinite(quote.qty))holding.cells[1].textContent=quote.qty.toFixed(4);
+          if(Number.isFinite(quote.qty))holding.cells[1].textContent=quote.qty.toFixed(quote.symbol==='BTC-USD'?8:4);
           if('qty' in quote)holding.cells[2].textContent=number(quote.averageCost);
           signed(holding.cells[3],quote.holdingPL);
         }
@@ -96,9 +118,11 @@ function renderTickers(){
     var row=document.createElement('div');row.className='trow';
     var number=document.createElement('span');number.className='tidx';number.textContent=i+1;
     var input=document.createElement('input');input.className='inp';input.value=t;input.placeholder='e.g. AAPL';input.setAttribute('aria-label','Ticker '+(i+1));
+    const managed=(config.managedTickers||[]).includes(t);
+    if(managed){input.readOnly=true;input.title='Managed by the 2027 strategy';}
     input.oninput=function(){T[i]=this.value.toUpperCase();this.value=T[i];};
     var remove=document.createElement('button');remove.type='button';remove.className='rm';remove.textContent='×';remove.setAttribute('aria-label','Remove ticker '+t);
-    remove.onclick=function(){T.splice(i,1);renderTickers();};row.append(number,input,remove);el('tl').appendChild(row);
+    remove.hidden=managed;remove.onclick=function(){T.splice(i,1);renderTickers();};row.append(number,input,remove);el('tl').appendChild(row);
   });
   el('tickerAdd').disabled=T.length>=8;
 }
@@ -176,7 +200,8 @@ const trackerReady=!document.querySelector('[data-incomplete]')
   && document.querySelectorAll('#manualRows [data-account-id]').length===(config.manual||[]).length;
 if(trackerReady){
   document.querySelectorAll('[data-tracker-save]').forEach(function(button){button.disabled=false;});
+  el('operationOpen').disabled=config.storageWritable===false;
   document.documentElement.dataset.trackerReady='true';
 }
-</script></body></html>
+</script>
 )SCRIPT";

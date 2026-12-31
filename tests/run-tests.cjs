@@ -28,7 +28,7 @@ assert.match(firmware,/server\.on\("\/api\/manual-investments", HTTP_GET, handle
 const allocations=[...firmware.matchAll(/new (TickerState|ManualAsset)\[([A-Z_]+)\](\{\})?/g)];
 assert.ok(allocations.length>0);
 for(const allocation of allocations)assert.equal(allocation[3],'{}','Value-initialize '+allocation[0]);
-const constants=[...firmware.matchAll(/static constexpr int MAX_[A-Z_]+ = [^;]+;/g)].map(m=>m[0]).join('\n');
+const constants=[...firmware.slice(0,firmware.indexOf('// --- HARDWARE OBJECTS ---')).matchAll(/static constexpr int MAX_[A-Z_]+ = [^;]+;/g)].map(m=>m[0]).join('\n');
 const models=firmware.slice(firmware.indexOf('struct Quote {'),firmware.indexOf('// --- APP STATE ---'));
 const initializationTest=path.join(output,'check_initialization.cpp');
 fs.writeFileSync(initializationTest,`#include <Arduino.h>
@@ -49,7 +49,7 @@ execFileSync(initialization,[],{stdio:'inherit'});
 console.log('PASS: new ticker/manual firmware state is initialized; every array allocation is guarded.');
 const reads=firmware.slice(firmware.indexOf('bool readNumber('),firmware.indexOf('String lotVersion('))+firmware.slice(firmware.indexOf('bool readInteger('),firmware.indexOf('void handleSave()'));
 const actions=firmware.slice(firmware.indexOf('void handleManualAction()'),firmware.indexOf('// Validate a prospective ledger'));
-fs.writeFileSync(path.join(output,'manual-action-under-test.h'),constants+'\n'+models+'\nconstexpr time_t NTP_SYNC_MIN_EPOCH=1700000000;\nManualAsset manualAssets[MAX_MANUAL_ASSETS]{};int manualCount=0;\n'+reads+actions);
+fs.writeFileSync(path.join(output,'manual-action-under-test.h'),constants+'\n'+models+'\nconstexpr time_t NTP_SYNC_MIN_EPOCH=1700000000;\nManualAsset manualAssets[MAX_MANUAL_ASSETS]{};int manualCount=0;\nbool legacyToyota(const String&){return false;}\nbool reservedStrategyAccount(const String&){return false;}\n'+reads+actions);
 const manualCheck=compile('check_manual_action.cpp','check_manual_action',['-I',path.join(__dirname,'stubs'),'-I',output]);
 execFileSync(manualCheck,[],{stdio:'inherit'});
 const jsonInclude=process.env.ARDUINOJSON_INCLUDE||path.join(os.homedir(),'Documents/Arduino/libraries/ArduinoJson/src');
@@ -57,12 +57,14 @@ if(fs.existsSync(path.join(jsonInclude,'ArduinoJson.h'))){
   const storage=compile('check_storage.cpp','check_storage',['-I',path.join(__dirname,'stubs'),'-I',jsonInclude]);execFileSync(storage,[],{stdio:'inherit'});
   fs.writeFileSync(path.join(output,'yahoo-reader-under-test.h'),firmware.slice(firmware.indexOf('struct HttpSource {'),firmware.indexOf('void fetchYahoo(')));
   const transport=compile('check_yahoo_transport.cpp','check_yahoo_transport',['-I',path.join(__dirname,'stubs'),'-I',output,'-I',jsonInclude]);execFileSync(transport,[],{stdio:'inherit'});
-  const globals=`TickerState tickerData[MAX_TICKERS]{};int tickerCount=0;ManualAsset manualAssets[MAX_MANUAL_ASSETS]{};int manualCount=0;uint32_t nextLotId=1;struct MutationReceipt{String id;uint32_t hash=0;};MutationReceipt receipts[32];int receiptCount=0;PersistentStore persistentStore;std::atomic<bool> redrawPending{false},fetchPending{false};AppConfig cfg={60,200,true,false,false,0,8,"1d"};constexpr time_t NTP_SYNC_MIN_EPOCH=1700000000;`;
+  const globals=`#include "${path.join(root,'CYDTicker/strategy_store.h')}"
+Strategy::Book strategyBook;
+TickerState tickerData[MAX_TICKERS]{};int tickerCount=0;ManualAsset manualAssets[MAX_MANUAL_ASSETS]{};int manualCount=0;uint32_t nextLotId=1;struct MutationReceipt{String id;uint32_t hash=0;};MutationReceipt receipts[32];int receiptCount=0;PersistentStore persistentStore;std::atomic<bool> redrawPending{false},fetchPending{false};AppConfig cfg={60,200,true,false,false,0,8,"1d"};constexpr time_t NTP_SYNC_MIN_EPOCH=1700000000;`;
   const part=(from,to)=>firmware.slice(firmware.indexOf(from),firmware.indexOf(to));
   fs.writeFileSync(path.join(output,'startup-models-under-test.h'),constants+'\n'+models);
   fs.writeFileSync(path.join(output,'startup-fetch-under-test.h'),part('String intervalFor(','bool isValidRange(')+part('struct NetworkLock {','struct HttpSource {')+part('void fetchYahoo(','float getRateToPLN(')+part('void pruneQuoteRates()','// --- DRAWING (TFT) ---'));
   const startup=compile('check_startup_fetch.cpp','check_startup_fetch',['-I',path.join(__dirname,'stubs'),'-I',output,'-I',jsonInclude]);execFileSync(startup,[],{stdio:'inherit'});
-  fs.writeFileSync(path.join(output,'mutations-under-test.h'),constants+'\n'+models+'\n'+globals+'\n'+part('bool isValidRange(','time_t parseDateYMD(')+part('bool validTickerSymbol(','String scriptSafeJson(')+part('int getIndexBySym(','bool computePLFor(')+part('bool loadPersistentState()','// --- MARKET & NETWORK ---')+part('bool readNumber(','void handleHistPrice()'));
+  fs.writeFileSync(path.join(output,'mutations-under-test.h'),constants+'\n'+models+'\n'+globals+'\n'+part('bool isValidRange(','time_t parseDateYMD(')+part('bool validTickerSymbol(','String scriptSafeJson(')+part('int getIndexBySym(','bool computePLFor(')+part('bool loadPersistentState()','// --- MARKET & NETWORK ---')+'#include "'+path.join(root,'CYDTicker/strategy_firmware.h')+'"\n'+part('bool readNumber(','void handleHistPrice()'));
   const mutations=compile('check_mutations.cpp','check_mutations',['-I',path.join(__dirname,'stubs'),'-I',output,'-I',jsonInclude]);execFileSync(mutations,[],{stdio:'inherit'});
   fs.writeFileSync(path.join(output,'jobs-under-test.h'),part('struct HistoryJob {','void historyTask('));
   const jobs=compile('check_jobs.cpp','check_jobs',['-I',path.join(__dirname,'stubs'),'-I',output,'-I',jsonInclude]);execFileSync(jobs,[],{stdio:'inherit'});
@@ -75,7 +77,7 @@ if(fs.existsSync(path.join(jsonInclude,'ArduinoJson.h'))){
   fs.writeFileSync(path.join(output,'backups-under-test.h'),part('void handleApiTransactions()','void handleSavingsEntries()'));
   const backups=compile('check_backups.cpp','check_backups',['-I',path.join(__dirname,'stubs'),'-I',output,'-I',jsonInclude]);execFileSync(backups,[],{stdio:'inherit'});
   const restore=compile('check_restore.cpp','check_restore',['-I',path.join(__dirname,'stubs'),'-I',output,'-I',jsonInclude]);execFileSync(restore,[],{stdio:'inherit'});
-  const timeline=firmware.slice(firmware.indexOf('int makeHistoryTimeline('),firmware.indexOf('struct HistoryBar {'));
+  const timeline=firmware.slice(firmware.indexOf('static constexpr int MAX_HISTORY_POINTS'),firmware.indexOf('struct HistoryBar {'));
   const positionAPI=firmware.slice(firmware.indexOf('void tickerProfitAt('),firmware.indexOf('struct HistoryJob {'));
   fs.writeFileSync(path.join(output,'portfolio-api-under-test.h'),timeline+positionAPI);
   const portfolioCheck=compile('check_portfolio_position.cpp','check_portfolio_position',['-I',path.join(__dirname,'stubs'),'-I',output,'-I',jsonInclude]);
@@ -97,11 +99,19 @@ for(const view of ['tracker','history'])for(const theme of ['dark','light']){
 console.log('PASS: native rendering of both pages and JavaScript syntax.');
 const stressHtml=render('tracker-stress');
 assert.equal([...stressHtml.matchAll(/aria-label='Edit transaction'|onclick='editLot\(this\)'/g)].length,60);
-assert.match(stressHtml,/<\/script><\/body><\/html>/);
-assert.equal([...stressHtml.matchAll(/<script>/g)].length,5);
+assert.ok(/<\/script>\s*<\/body><\/html>\s*$/.test(stressHtml),'Tracker closes the document after its scripts');
+assert.equal([...stressHtml.matchAll(/<script>/g)].length,6);
 assert.doesNotMatch(firmware,/sendContent\(FPSTR\(/,'Flash assets must not be copied into a temporary RAM String');
 console.log('PASS: 60 transaction rows and all root scripts stream completely without a ledger-sized RAM chunk; saving stays disabled until initialization.');
 const historyScript=[...render('history').matchAll(/<script>([\s\S]*?)<\/script>/g)].find(m=>m[1].includes('function benchmarkCash('))[1];
+const dietz=new Function('function finite(n){return Number.isFinite(n);}'
+  +historyScript.slice(historyScript.indexOf('function at('),historyScript.indexOf('function renderSummary('))+'return periodROI;')();
+const d=86400000;
+assert.equal(dietz([[0,1000,0,0,0,1000],[d,1500,0,0,0,1500],[2*d,1650,150,0,0,1500]],0,2*d),12);
+assert.equal(dietz([[0,1000,0,0,0,1000],[d,995,-5,0,0,1000]],0,d),-0.5);
+assert.equal(dietz([[0,1000,0,0,0,1000],[d,null,null,0,0,500],[2*d,550,50,0,0,500]],0,2*d),50/750*100);
+assert.equal(dietz([[0,1000,0,0,0,1000],[d,null,null,0,0,1000]],0,d),null);
+console.log('PASS: Modified Dietz uses weighted deposits and withdrawals; fees affect profit and missing endpoint values remain unavailable.');
 const rangeStart=new Function(historyScript.slice(historyScript.indexOf('function rangeStart('),historyScript.indexOf('function timeWindow('))+'return rangeStart;')();
 assert.equal(rangeStart(Date.UTC(2026,9,3),'ytd'),Date.UTC(2026,0,1));
 assert.equal(rangeStart(Date.UTC(2026,0,1),'ytd'),Date.UTC(2026,0,1));
@@ -271,7 +281,8 @@ async function browserTests(){
     await navigation.goto('http://navigation.test/');
     await navigation.locator('.page-tabs a[href="/portfolio"]').click();
     await historyStarted;
-    await navigation.locator('.page-tabs a[href="/"]').click();
+    assert.ok(await navigation.locator('#charts-content').evaluate(content=>content.inert));
+    await navigation.goto('http://navigation.test/');
     await navigation.waitForFunction(()=>document.documentElement.dataset.trackerReady==='true');
     assert.equal(trackerVisits,3,'Recover once from a truncated Tracker response while Charts was loading');
     assert.equal(await navigation.locator('#livePrices tr[data-symbol]').count(),2);
@@ -359,7 +370,7 @@ async function browserTests(){
     await page.locator('#settingsClose').click();
     console.log('PASS: restore file upload/preview, explicit category replacement, invalid backup feedback and unchanged retries after a lost response.');
     assert.equal(await page.locator('#transactions').isVisible(),true);
-    assert.equal(await page.locator('#cfgform').isVisible(),true);
+    assert.equal(await page.locator('#cfgform').isVisible(),false,'Ticker configuration stays in Settings until opened');
     assert.equal(await page.locator('#manualAccounts').isVisible(),true);
     assert.equal(await page.locator('#manualAccounts button').count(),0);
     assert.equal(await page.locator('#manualRows tr').first().locator('td').count(),4);
@@ -390,7 +401,7 @@ async function browserTests(){
     await page.locator('#manualAccounts').screenshot({path:path.join(output,'accounts-desktop.png')});
     assert.equal(await page.locator('[data-page]').count(),0);
     assert.equal(await page.locator('.page-tabs a').count(),2);
-    assert.deepEqual(await page.locator('h3:visible').allTextContents(),['Live Prices','Tickers','Chart Period','Transactions (Cost Basis)','Savings & PPK','Holdings & Alerts']);
+    assert.deepEqual(await page.locator('h3:visible').allTextContents(),['Live Prices','Transactions (Cost Basis)','Accounts','Savings & PPK','2027 Strategy','Holdings & Alerts']);
     assert.equal(await page.locator('#settingsDialog').isVisible(),false);
     await page.locator('#settingsOpen').click();assert.equal(await page.locator('#settingsDialog').isVisible(),true);
     await page.locator('[name=bright]').fill('180');
@@ -400,11 +411,22 @@ async function browserTests(){
     await page.locator('#settingsOpen').click();await page.keyboard.press('Escape');assert.equal(await page.locator('#settingsDialog').isVisible(),false);
     assert.equal(await page.locator('.portfolio-link').count(),0);
     await page.screenshot({path:path.join(output,'tracker.png'),fullPage:true});
+    await page.locator('#manageTickers').click();
+    assert.ok(await page.locator('#settingsDialog').isVisible());
     await page.locator('#tickerAdd').click();
     assert.equal(await page.locator('#tl input').count(),3);
     // Untrusted text never becomes markup, even during a rerender.
     await page.locator('#tl input').last().fill('\"><img src=x onerror=alert(1)>');
     await page.locator('#tickerAdd').click();assert.equal(await page.locator('#tl img').count(),0);
+    await page.locator('#settingsClose').click();
+    await page.locator('#operationOpen').click();
+    await page.locator('#operationTrade').click();
+    assert.ok(await page.locator('#txSym0').evaluate(select=>document.activeElement===select));
+    await page.locator('#operationOpen').click();
+    await page.locator('#operationAccounts').getByRole('button',{name:/PPK/}).click();
+    assert.ok(await page.locator('#manualDialog').isVisible());
+    assert.equal(await page.locator('#manualAction').inputValue(),'ppk-deposit');
+    await page.locator('#manualClose').click();
     const openAccount=async(id,action)=>{await page.locator('[data-account-id="'+id+'"]').click();if(action)await page.locator('#manualAction').selectOption(action);};
     await openAccount(0);
     await page.locator('#manualDeposit').fill('5000');await page.locator('#manualInterest').fill('250');
@@ -478,11 +500,13 @@ async function browserTests(){
       return cells.length===5&&cells.every(cell=>cell.offsetTop===cells[0].offsetTop&&getComputedStyle(cell).whiteSpace==='nowrap');
     })),true,'All five live-price columns stay on one row per ticker on mobile');
     await page.setViewportSize({width:320,height:640});
+    await page.locator('#settingsOpen').click();
     assert.equal(await page.locator('#rg').evaluate(group=>{
       const buttons=Array.from(group.querySelectorAll('button'));
       return buttons.length===9&&buttons.every(button=>button.offsetTop===buttons[0].offsetTop)
         &&group.scrollWidth<=group.clientWidth;
     }),true,'All chart periods fit in one row on a narrow phone');
+    await page.locator('#settingsClose').click();
     await page.setViewportSize({width:390,height:844});
     await checkAccountFocus();
     await checkBackupAlignment();
@@ -667,6 +691,70 @@ async function browserTests(){
     assert.equal(stored.size,1);assert.equal(attempts.length,2);assert.equal(attempts[0].get('rid'),attempts[1].get('rid'));
     await audit.close();
     console.log('PASS: browser Fetch races/manual-price preservation, asynchronous polling and unchanged request IDs after a committed-but-lost POST response.');
+    const strategyPage=await browser.newPage({viewport:{width:390,height:900}}),strategyErrors=[];
+    strategyPage.on('pageerror',error=>strategyErrors.push(error.message));
+    const polishSymbol='ETFPZUW20M40.WA',otherSymbol='ETFBS80TR.WA';
+    const chartConfig={strategy:true,strategyYear:2027,revision:7,dayEnd:ts('2027-02-01')+36000,okiThreshold:10000000,okiSavingsThreshold:2500000,
+      positions:[{name:polishSymbol,kind:'ticker',account:4},{name:otherSymbol,kind:'ticker',account:4},
+        {name:'EDO / OKI Pekao',kind:'strategy',account:6}],plan:[[4,'Polish ETFs',225000]],
+      contributions:[[ts('2027-01-10'),4,100000]],cashFlows:[[ts('2027-01-10'),1000]]};
+    let quotePolls=0,quoteStarts=0,releaseETF,releaseBenchmark,arrivedAfterReload;
+    const requests=new Map();
+    const delayedETF=new Promise(resolve=>{releaseETF=resolve;});
+    const delayedBenchmark=new Promise(resolve=>{releaseBenchmark=resolve;});
+    const requestedAgain=new Promise(resolve=>{arrivedAfterReload=resolve;});
+    await strategyPage.route('http://strategy.test/**',async route=>{
+      const url=new URL(route.request().url()),json=data=>route.fulfill({contentType:'application/json',body:JSON.stringify(data)});
+      if(url.pathname==='/refresh'){quoteStarts++;return json({ok:true});}
+      if(url.pathname==='/api/live-prices')return json({refreshing:++quotePolls===1,rows:[{symbol:polishSymbol,price:100}]});
+      if(url.pathname==='/api/portfolio-position'){
+        const name=url.searchParams.get('name');
+        requests.set(name,(requests.get(name)||0)+1);
+        if(name===otherSymbol){
+          if(requests.get(name)>1)arrivedAfterReload();
+          await delayedETF;try{return await json({ok:false,error:'Yahoo HTTP 429'});}catch(error){return;}
+        }
+        if(name==='VWCE.DE')await delayedBenchmark;
+        return json({ok:true,start:ts('2026-12-31'),points:[[ts('2026-12-31'),1000,0,0,0,1000],
+          [ts('2027-01-10'),2000,0,0,0,2000],[ts('2027-02-01'),2100,100,0,0,2000]]});
+      }
+      return route.fulfill({contentType:'text/html',body:render('history').replace(/(<script type='application\/json' id='portfolio-config'>).*?(<\/script>)/,
+        (_,opening,closing)=>opening+JSON.stringify(chartConfig)+closing)});
+    });
+    await strategyPage.goto('http://strategy.test/portfolio');
+    assert.ok(await strategyPage.locator('#spinner').isVisible());
+    await strategyPage.waitForFunction(()=>document.getElementById('load-stage').textContent.includes('ETFBS80TR.WA'));
+    const overlay=await strategyPage.locator('#charts-loading').evaluate(mask=>{
+      const panel=mask.querySelector('.loading-panel').getBoundingClientRect();
+      const controls=document.getElementById('chart-year');controls.focus();
+      return {blockedByMask:mask.contains(document.elementFromPoint(5,5)),
+        centered:Math.abs(panel.left+panel.width/2-innerWidth/2)<1&&Math.abs(panel.top+panel.height/2-innerHeight/2)<1,
+        keyboardBlocked:document.activeElement!==controls,scrollBlocked:getComputedStyle(document.body).overflow==='hidden'};
+    });
+    assert.deepEqual(overlay,{blockedByMask:true,centered:true,keyboardBlocked:true,scrollBlocked:true});
+    await strategyPage.reload({waitUntil:'domcontentloaded'});
+    await requestedAgain;
+    assert.equal(quoteStarts,1,'A reload must not start another live quote cycle');
+    assert.ok(quotePolls>=2&&await strategyPage.locator('#spinner').isVisible());
+    assert.equal(requests.get('EDO / OKI Pekao'),1);
+    assert.equal(requests.get(polishSymbol),1);
+    releaseETF();
+    await strategyPage.waitForFunction(()=>document.getElementById('load-stage').textContent.includes('FTSE All-World'));
+    assert.ok(await strategyPage.locator('#charts-loading').isVisible());
+    releaseBenchmark();
+    await strategyPage.locator('#charts-loading').waitFor({state:'hidden'});
+    assert.ok(!await strategyPage.locator('#charts-content').evaluate(content=>content.inert));
+    assert.equal(await strategyPage.evaluate(()=>sessionStorage.getItem('cyd-charts-progress')),null);
+    await strategyPage.locator('.toolbar [data-mode=compare]').click();
+    assert.match(await strategyPage.locator('#status').textContent(),/Yahoo HTTP 429/);
+    await strategyPage.selectOption('#chart-year','2026');
+    assert.ok(await strategyPage.locator('#funding-card').isHidden());
+    await strategyPage.selectOption('#chart-year','2027');
+    const january=await strategyPage.locator('#funding-rows tr').first().textContent();
+    assert.equal(january.replace(/\s/g,''),'January2250,001000,00-1250,00');
+    assert.deepEqual(strategyErrors,[]);
+    await strategyPage.close();
+    console.log('PASS: full-screen Charts lock through the last benchmark, reload without duplicate quote cycles or completed positions, error recovery and year filters.');
     console.log('PASS: navigation, root forms, escaping, manual IDs, transaction edits/deletes, partial-save retry, chart totals, deep links, filters, tooltips, missing data, dark/light theme and mobile layout.');
     console.log('Screenshots and compiled host-test binaries:',output);
   }finally{await browser.close();await new Promise(resolve=>downloadServer.close(resolve));}

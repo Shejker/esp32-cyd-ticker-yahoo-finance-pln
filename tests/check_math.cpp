@@ -1,4 +1,6 @@
 #include "../CYDTicker/investment_math.h"
+#include "../CYDTicker/display_layout.h"
+#include "../CYDTicker/strategy.h"
 #include <cassert>
 #include <cstdio>
 
@@ -91,6 +93,24 @@ int main() {
   assert(recordManualValuation(sameDay,jan,1171.49f,0));
   assert(recordManualValuation(sameDay,jan,1180,8.51f));
   assert(sameDay.historyCount==1&&sameDay.valuePLN==1180);
+  for (int footer : {0, 18}) {
+    const auto quotes = Display::Grid::quotes(6, 26, footer);
+    assert(quotes.columns == 2 && quotes.rows == 3);
+    for (int i = 0; i < 6; ++i)
+      assert(quotes.indexAt(quotes.x(i) + quotes.cellWidth - 1, quotes.y(i) + quotes.cellHeight - 1) == i);
+    assert(quotes.indexAt(0, 26 + quotes.rows * quotes.cellHeight) == -1);
+    assert(quotes.indexAt(319, 25) == -1);
+    assert(Display::Grid::quotes(5, 26, footer).indexAt(319, quotes.y(5)) == -1);
+  }
+  assert(Display::Grid::quotes(0, 26, 18).indexAt(5, 50) == -1);
+  assert(Display::tappedViewSwitch(215, 15, 26) && !Display::tappedViewSwitch(275, 15, 26));
+  const char* symbols[] = {"WEBN.DE", "BTC-USD", Strategy::beta, "XAUT-USD", Strategy::pzu, "ANAV.DE", "EXAMPLE"};
+  int order[7], ranks[7];
+  for (int i = 0; i < 7; ++i) ranks[i] = Strategy::quoteDisplayRank(symbols[i]);
+  Display::orderQuotes(ranks, 7, order);
+  const int expected[] = {0, 5, 4, 2, 1, 3, 6};
+  assert(std::equal(order, order + 7, expected));
+  puts("PASS: six quote tiles, empty and footer hit areas, and the CYD header switch.");
   puts("PASS: savings deposits/interest, withdrawals, PPK employer/state contributions, optional valuation, losses and same-day updates.");
   puts("PASS: date/numeric validation, DST, average-cost ledger, partial/full sales, overselling, tiny crypto quantities and manual-history corrections/retention.");
 }

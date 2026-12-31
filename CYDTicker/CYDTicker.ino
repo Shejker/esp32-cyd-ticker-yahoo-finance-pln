@@ -14,10 +14,12 @@
 #include <memory>
 #include <vector>
 #include "investment_math.h"
+#include "strategy_store.h"
 #include "persistent_store.h"
 #include "http_body_reader.h"
 #include "firmware_types.h"
 #include "firmware_update.h"
+#include "display_layout.h"
 
 void convertToJson(const Money& money, JsonVariant json) { json.set((double)money); }
 #include <freertos/FreeRTOS.h>
@@ -88,6 +90,7 @@ struct TickerState {
   Lot lots[MAX_LOTS];
   int lotCount;
   float legacyHint;
+  PositionOpening opening;
 };
 
 // A manual asset is deliberately not a ticker. Its value and profit are only
@@ -133,6 +136,7 @@ int tickerCount = 0;
 
 ManualAsset manualAssets[MAX_MANUAL_ASSETS];
 int manualCount = 0;
+Strategy::Book strategyBook;
 uint32_t nextLotId = 1;
 struct MutationReceipt { String id; uint32_t hash = 0; };
 MutationReceipt receipts[32];
@@ -146,9 +150,9 @@ ExRate exchangeRates[MAX_EXCHANGE_RATES];
 int rateCount = 0;
 
 // --- VIEW STATE ---
-enum ViewMode { VIEW_GRID, VIEW_DETAIL };
+enum ViewMode { VIEW_GRID, VIEW_DETAIL, VIEW_BALANCES };
 ViewMode viewMode = VIEW_GRID;
-int detailIdx = 0;
+String detailSymbol;
 
 // --- THREADING & TASK STATE ---
 SemaphoreHandle_t dataMutex;
@@ -323,7 +327,7 @@ void deleteLot(int i, int idx) {
 
 void computeCostBasis(const TickerState& ticker, float& qty, double& cost) {
   double realized;
-  calculateLedger(ticker.lots, ticker.lotCount, historyDayEnd(time(nullptr)), qty, cost, realized);
+  calculateLedger(ticker.lots, ticker.lotCount, historyDayEnd(time(nullptr)), qty, cost, realized, ticker.opening);
 }
 
 // Recompute t.holdings from its lots. Caller must hold dataMutex.
@@ -363,18 +367,13 @@ bool computePeriodPL(int i, double &v, double &p) {
   return computePeriodPLFor(tickerData[i], v, p);
 }
 
+#include "strategy_firmware.h"
+
 double manualValuePLN() {
   double total = 0;
   const time_t cutoff = historyDayEnd(time(nullptr));
-  for (int i = 0; i < manualCount; i++) total += manualBalanceAt(manualAssets[i], cutoff).valuePLN;
-  return total;
-}
-
-double manualGainPLN() {
-  double total = 0;
-  const time_t cutoff = historyDayEnd(time(nullptr));
-  for (int i = 0; i < manualCount; i++) total += manualBalanceAt(manualAssets[i], cutoff).gainPLN;
-  return total;
+  for (int i = 0; i < manualCount; i++) total += displayedManualBalance(manualAssets[i], cutoff).valuePLN;
+  return total + strategyTotal(cutoff, false);
 }
 
 // --- PREFERENCES ---
@@ -401,7 +400,7 @@ bool loadPersistentState() {
       for (int i = 0; i < count; ++i) for (int k = 0; k < tickers[i].lotCount; ++k)
         if (&tickers[i].lots[k] != &l && tickers[i].lots[k].id == l.id) valid = false;
     }
-    valid = valid && validLotSequence(t.lots, t.lotCount); refreshHoldings(t);
+    valid = valid && readPositionOpening(row["opening"], t.opening) && validLotSequence(t.lots, t.lotCount, t.opening); refreshHoldings(t);
     t.quote.sym = t.sym;
   }
   for (JsonObject row : accounts) {
@@ -424,6 +423,8 @@ bool loadPersistentState() {
         || (a.historyCount && (a.valuePLN.cents != balance.cents || a.gainPLN.cents != gain.cents))) valid = false;
     a.valuePLN = balance; a.gainPLN = gain;
   }
+  Strategy::Book loadedStrategy;
+  valid = valid && readStrategyBook(doc["strategy"], loadedStrategy);
   JsonObject settings = doc["config"];
   String range = settings["range"].as<String>();
   valid = valid && isValidRange(range) && settings["refresh"].as<int>() >= MIN_REFRESH && settings["refresh"].as<int>() <= 3600
@@ -433,6 +434,7 @@ bool loadPersistentState() {
   if (!valid) { persistentStore.disable(); Serial.println("Invalid saved state: refusing further writes; legacy backup retained."); return false; }
   cfg = {settings["refresh"], settings["bright"], settings["dark"], settings["portfolio"], settings["night"], settings["from"], settings["to"], range};
   tickerCount = count; manualCount = manual; nextLotId = doc["nextLotId"];
+  strategyBook = std::move(loadedStrategy);
   for (int i = 0; i < count; ++i) tickerData[i] = tickers[i];
   for (int i = 0; i < manual; ++i) manualAssets[i] = assets[i];
   receiptCount = 0;
@@ -561,6 +563,7 @@ bool savePrefs() {
   for (int i = 0; i < tickerCount; i++) {
     JsonObject ticker = doc["tickers"].add<JsonObject>();
     ticker["symbol"] = tickerData[i].sym; ticker["high"] = tickerData[i].alertHigh; ticker["low"] = tickerData[i].alertLow;
+    if (tickerData[i].opening.date) writePositionOpening(ticker["opening"].to<JsonArray>(), tickerData[i].opening);
     for (int k = 0; k < tickerData[i].lotCount; k++) {
       const Lot& l = tickerData[i].lots[k]; char qty[32], price[32]; formatQuantity(l.qty, qty); formatQuantity(l.pricePLN, price);
       JsonArray lot = ticker["lots"].add<JsonArray>();
@@ -578,6 +581,7 @@ bool savePrefs() {
       if (h.kind != ManualLegacy) row.add(int(h.kind));
     }
   }
+  if (strategyBook.active) writeStrategyBook(doc["strategy"].to<JsonObject>(), strategyBook);
   for (int i = 0; i < receiptCount; ++i) {
     JsonObject r = doc["receipts"].add<JsonObject>(); r["id"] = receipts[i].id; r["hash"] = receipts[i].hash;
   }
@@ -593,6 +597,7 @@ struct MutationGuard {
   std::unique_ptr<ManualAsset[]> accounts{new ManualAsset[MAX_MANUAL_ASSETS]{}};
   AppConfig config; int count, manual, rc; uint32_t next;
   MutationReceipt oldReceipts[32];
+  std::unique_ptr<Strategy::Book> oldStrategy;
   MutationGuard() {
     xSemaphoreTake(dataMutex, portMAX_DELAY);
     count = tickerCount; manual = manualCount; config = cfg; next = nextLotId; rc = receiptCount;
@@ -600,6 +605,9 @@ struct MutationGuard {
     for (int i = 0; i < manual; ++i) accounts[i] = manualAssets[i];
     for (int i = 0; i < rc; ++i) oldReceipts[i] = receipts[i];
     xSemaphoreGive(dataMutex);
+  }
+  void captureStrategy() {
+    oldStrategy.reset(new Strategy::Book(strategyBook));
   }
   bool commit(bool& ok, String& message) {
     if (!ok) return false;
@@ -609,6 +617,7 @@ struct MutationGuard {
     for (int i = 0; i < count; ++i) { int current = getIndexBySym(tickers[i].sym); if (current >= 0) tickers[i].quote = tickerData[current].quote; }
     for (int i = 0; i < count; ++i) tickerData[i] = tickers[i];
     for (int i = 0; i < manual; ++i) manualAssets[i] = accounts[i];
+    if (oldStrategy) strategyBook = std::move(*oldStrategy);
     tickerCount = count; manualCount = manual; cfg = config; nextLotId = next; receiptCount = rc;
     for (int i = 0; i < rc; ++i) receipts[i] = oldReceipts[i];
     xSemaphoreGive(dataMutex);
@@ -877,7 +886,7 @@ bool fetchHistoricalPricePLN(const String &sym, time_t target, float &pricePLNOu
 // Portfolio charts share one timeline so summing positions never depends on
 // browser interpolation. Include exact transaction/valuation days as well as
 // evenly spaced samples. Data stays on the heap, outside ESP32 task stacks.
-static constexpr int MAX_HISTORY_POINTS = 1024;
+static constexpr int MAX_HISTORY_POINTS = MAX_TICKERS * MAX_LOTS + MAX_MANUAL_ASSETS * MAX_MANUAL_SNAPSHOTS + Strategy::maxOperations + 190;
 
 int makeHistoryTimeline(time_t* dates, time_t now, bool tickersOnly) {
   int count = 0;
@@ -892,6 +901,14 @@ int makeHistoryTimeline(time_t* dates, time_t now, bool tickersOnly) {
       }
     }
   }
+  if (strategyBook.active && !tickersOnly) {
+    for (const auto& operation : strategyBook.operations) {
+      if (operation.date <= historyDayEnd(now) && count < MAX_HISTORY_POINTS - 190)
+        dates[count++] = min(historyDayEnd(operation.date), now);
+    }
+    if (strategyBook.reconciled && strategyBook.reconciled <= now)
+      dates[count++] = min(historyDayEnd(strategyBook.reconciled), now);
+  }
   for (int i = 0; !tickersOnly && i < manualCount; i++) {
     for (int k = 0; k < manualAssets[i].historyCount; k++) {
       time_t ts = manualAssets[i].history[k].ts;
@@ -901,7 +918,18 @@ int makeHistoryTimeline(time_t* dates, time_t now, bool tickersOnly) {
       }
     }
   }
+  if (strategyBook.active && first) {
+    tm yearEnd{}; localtime_r(&first, &yearEnd);
+    yearEnd.tm_mon = 11; yearEnd.tm_mday = 31; yearEnd.tm_hour = 12;
+    while (count < MAX_HISTORY_POINTS - 180) {
+      yearEnd.tm_isdst = -1;
+      const time_t boundary = mktime(&yearEnd);
+      if (boundary <= 0 || boundary > now) break;
+      dates[count++] = min(historyDayEnd(boundary), now); ++yearEnd.tm_year;
+    }
+  }
   xSemaphoreGive(dataMutex);
+  if (!first && count) first = *std::min_element(dates, dates + count);
   if (!first) return 0;
   time_t start = min(historyDayEnd(first), now);
   for (int i = 0; i < 180; i++) {
@@ -1026,7 +1054,7 @@ bool fetchHistoryCloses(const String& sym, const time_t* dates, int count,
 
 void tickerProfitAt(const TickerState& ticker, time_t at,
                     float& qty, double& cost, double& realized) {
-  calculateLedger(ticker.lots, ticker.lotCount, at, qty, cost, realized);
+  calculateLedger(ticker.lots, ticker.lotCount, at, qty, cost, realized, ticker.opening);
 }
 
 struct HistoryResponse {
@@ -1037,15 +1065,19 @@ struct HistoryResponse {
 };
 
 void buildPortfolioPosition(const String& name, const String& kind, HistoryResponse& response) {
+  bool cash = kind == "strategy";
   bool manual = kind == "manual";
   bool benchmark = kind == "benchmark";
-  std::unique_ptr<TickerState> ticker(manual ? nullptr : new (std::nothrow) TickerState{});
+  std::unique_ptr<TickerState> ticker(manual || cash ? nullptr : new (std::nothrow) TickerState{});
   std::unique_ptr<ManualAsset> asset(manual ? new (std::nothrow) ManualAsset{} : nullptr);
-  if ((!manual && !ticker) || (manual && !asset)) {
+  if ((!manual && !cash && !ticker) || (manual && !asset)) {
     response.send(503, "application/json", "{\"error\":\"Device is busy. Retry shortly.\"}");
     return;
   }
   bool found = false;
+  Strategy::Account account = Strategy::Outside;
+  bool includeCapital = false;
+  time_t strategyStart = 0;
   float currentRate = 0;
   time_t currentRateAsOf = 0;
   time_t now = time(nullptr);
@@ -1054,7 +1086,16 @@ void buildPortfolioPosition(const String& name, const String& kind, HistoryRespo
     return;
   }
   xSemaphoreTake(dataMutex, portMAX_DELAY);
-  if (manual) {
+  includeCapital = strategyBook.active;
+  if (cash) {
+    for (int i = Strategy::VW; strategyBook.active && i < Strategy::AccountCount; ++i) {
+      if (name != Strategy::names[i]) continue;
+      account = Strategy::Account(i); found = true; break;
+    }
+    strategyStart = account == Strategy::IKE ? strategyBook.reconciled : 0;
+    for (const auto& op : strategyBook.operations)
+      if ((op.to == account || op.from == account) && (!strategyStart || op.date < strategyStart)) strategyStart = op.date;
+  } else if (manual) {
     for (int i = 0; i < manualCount; i++) if (manualAssets[i].name == name) {
       *asset = manualAssets[i]; found = true; break;
     }
@@ -1077,19 +1118,19 @@ void buildPortfolioPosition(const String& name, const String& kind, HistoryRespo
   std::unique_ptr<time_t[]> timeline(new (std::nothrow) time_t[MAX_HISTORY_POINTS]);
   time_t* dates = timeline.get();
   int count = dates ? makeHistoryTimeline(dates, now, benchmark) : 0;
-  std::unique_ptr<float[]> priceBuffer(manual ? nullptr : new (std::nothrow) float[count]);
-  std::unique_ptr<float[]> rateBuffer(manual ? nullptr : new (std::nothrow) float[count]);
-  std::unique_ptr<time_t[]> priceSourceBuffer(manual ? nullptr : new (std::nothrow) time_t[count]{});
-  std::unique_ptr<time_t[]> fxSourceBuffer(manual ? nullptr : new (std::nothrow) time_t[count]{});
+  std::unique_ptr<float[]> priceBuffer(manual || cash ? nullptr : new (std::nothrow) float[count]);
+  std::unique_ptr<float[]> rateBuffer(manual || cash ? nullptr : new (std::nothrow) float[count]);
+  std::unique_ptr<time_t[]> priceSourceBuffer(manual || cash ? nullptr : new (std::nothrow) time_t[count]{});
+  std::unique_ptr<time_t[]> fxSourceBuffer(manual || cash ? nullptr : new (std::nothrow) time_t[count]{});
   float* prices = priceBuffer.get(); float* rates = rateBuffer.get();
   time_t* priceSources = priceSourceBuffer.get(); time_t* fxSources = fxSourceBuffer.get();
-  if (!dates || (!manual && (!prices || !rates || !priceSources || !fxSources))) {
+  if (!dates || (!manual && !cash && (!prices || !rates || !priceSources || !fxSources))) {
     response.send(503, "application/json", "{\"error\":\"Device is busy. Retry shortly.\"}");
     return;
   }
   bool weekly = false, fxWeekly = false, pricesOK = true;
   String currency, failure;
-  if (!manual) {
+  if (!manual && !cash && (benchmark || ticker->lotCount)) {
     pricesOK = fetchHistoryCloses(ticker->sym, dates, count, prices, currency, weekly, failure, priceSources);
     if (pricesOK && currency == "PLN") {
       for (int i = 0; i < count; i++) rates[i] = 1;
@@ -1102,7 +1143,7 @@ void buildPortfolioPosition(const String& name, const String& kind, HistoryRespo
   }
   response.setContentLength(CONTENT_LENGTH_UNKNOWN);
   response.send(200, "application/json", "");
-  time_t start = manual ? (asset->historyCount ? asset->history[0].ts : 0)
+  time_t start = cash ? strategyStart : manual ? (asset->historyCount ? asset->history[0].ts : 0)
     : (ticker->lotCount ? ticker->lots[0].ts : 0);
   response.sendContent(String("{\"ok\":") + (pricesOK ? "true" : "false")
     + ",\"weekly\":" + ((weekly || fxWeekly) ? "true" : "false")
@@ -1118,13 +1159,24 @@ void buildPortfolioPosition(const String& name, const String& kind, HistoryRespo
   int cursor = 0;
   const ManualSnapshot* latest = nullptr;
   for (int i = 0; i < count; i++) {
-    double value = 0, gain = 0;
+    double value = 0, gain = 0, capital = 0;
     bool valid = true;
     bool usesMarketPrice = false;
-    if (manual) {
+    if (cash) {
+      xSemaphoreTake(dataMutex, portMAX_DELAY);
+      const auto amount = strategyBalanceAt(account, historyDayEnd(dates[i]));
+      xSemaphoreGive(dataMutex);
+      value = double(Money::fromCents(amount.value)); gain = double(Money::fromCents(amount.gain));
+    } else if (manual) {
       while (cursor < asset->historyCount && asset->history[cursor].ts <= historyDayEnd(dates[i]))
         latest = &asset->history[cursor++];
       if (latest) { value = latest->valuePLN; gain = latest->gainPLN; }
+      if (name == Strategy::names[Strategy::Toyota]) {
+        xSemaphoreTake(dataMutex, portMAX_DELAY);
+        const auto overlay = Strategy::balance(strategyBook, Strategy::Toyota, historyDayEnd(dates[i]));
+        xSemaphoreGive(dataMutex);
+        value += double(Money::fromCents(overlay.value)); gain += double(Money::fromCents(overlay.gain));
+      }
     } else if (benchmark) {
       usesMarketPrice = true;
       valid = pricesOK && isfinite(prices[i]) && prices[i] > 0 && isfinite(rates[i]) && rates[i] > 0;
@@ -1132,7 +1184,7 @@ void buildPortfolioPosition(const String& name, const String& kind, HistoryRespo
     } else {
       float qty; double cost, realized;
       tickerProfitAt(*ticker, historyDayEnd(dates[i]), qty, cost, realized);
-      gain = realized;
+      gain = realized; capital = cost - realized;
       if (qty > 0) {
         usesMarketPrice = true;
         valid = pricesOK && isfinite(prices[i]) && isfinite(rates[i]);
@@ -1148,7 +1200,11 @@ void buildPortfolioPosition(const String& name, const String& kind, HistoryRespo
     String point = i ? ",[" : "[";
     point += String((long long)dates[i]) + ",";
     point += valid ? String(value, 2) + "," + String(gain, 2) : "null,null";
-    if (!manual) point += "," + String((long long)(valid && usesMarketPrice ? priceSources[i] : 0)) + "," + String((long long)(valid && usesMarketPrice ? fxSources[i] : 0));
+    if (!manual && !cash) point += "," + String((long long)(valid && usesMarketPrice ? priceSources[i] : 0)) + "," + String((long long)(valid && usesMarketPrice ? fxSources[i] : 0));
+    if (includeCapital && !benchmark) {
+      if (manual || cash) { point += ",0,0"; capital = value - gain; }
+      point += "," + String(capital, 2);
+    }
     point += "]";
     response.sendContent(point);
   }
@@ -1160,6 +1216,7 @@ struct HistoryJob {
   int status = 200;
   bool pending = false, running = false, ready = false, delivered = false;
   unsigned long touched = 0;
+  uint32_t revision = 0;
 };
 HistoryJob historyJobs[2];
 uint32_t historyJobSequence = 0;
@@ -1170,23 +1227,31 @@ constexpr unsigned long HISTORY_IDLE_CLIENT = 15000;
 void enqueueHistory(const String& name, const String& kind) {
   if (!historyAvailable) { server.send(503, "application/json", "{\"ok\":false,\"error\":\"History worker is unavailable. Restart the device.\"}"); return; }
   xSemaphoreTake(historyMutex, portMAX_DELAY);
+  const unsigned long now = millis();
+  const uint32_t revision = persistentStore.revision();
   int slot = -1;
   for (int i = 0; i < 2; ++i) {
     auto& j = historyJobs[i];
-    if (j.id.isEmpty()) { slot = i; break; }
-    if ((j.ready && j.delivered) ||
-        ((j.pending || j.ready) && millis() - j.touched > HISTORY_IDLE_CLIENT)) slot = i;
+    const bool reusable = j.running || ((j.pending || (j.ready && !j.delivered)) && now - j.touched <= HISTORY_IDLE_CLIENT);
+    if (reusable && j.revision == revision && j.kind == kind && j.name == name) {
+      j.touched = now;
+      String body = "{\"job\":\"" + j.id + "\"}";
+      xSemaphoreGive(historyMutex); server.send(202, "application/json", body);
+      return;
+    }
+    if (slot < 0 && (j.id.isEmpty() || (j.ready && j.delivered) ||
+        ((j.pending || j.ready) && now - j.touched > HISTORY_IDLE_CLIENT))) slot = i;
   }
   if (slot < 0) { xSemaphoreGive(historyMutex); server.send(503, "application/json", "{\"ok\":false,\"error\":\"History worker is busy. Retry shortly.\"}"); return; }
   auto& job = historyJobs[slot]; job = HistoryJob{};
-  job.id = String(++historyJobSequence); job.name = name; job.kind = kind; job.pending = true; job.touched = millis();
+  job.id = String(++historyJobSequence); job.name = name; job.kind = kind; job.pending = true; job.touched = now; job.revision = revision;
   String body = "{\"job\":\"" + job.id + "\"}";
   xSemaphoreGive(historyMutex); server.send(202, "application/json", body);
 }
 
 void handlePortfolioPosition() {
   String kind = server.arg("kind"), name = server.arg("name");
-  if ((kind != "ticker" && kind != "manual" && kind != "benchmark") || name.isEmpty() || name.length() > 60) {
+  if ((kind != "ticker" && kind != "manual" && kind != "benchmark" && kind != "strategy") || name.isEmpty() || name.length() > 60) {
     server.send(400, "application/json", "{\"ok\":false,\"error\":\"Invalid history request.\"}"); return;
   }
   enqueueHistory(name, kind);
@@ -1364,16 +1429,34 @@ void fetchTask(void*) {
 }
 
 // --- DRAWING (TFT) ---
-int gridAreaHeight() { return 240 - HEADER_H - (cfg.portfolioMode ? FOOTER_H : 0); }
+Display::Grid quoteGrid() {
+  return Display::Grid::quotes(tickerCount, HEADER_H, cfg.portfolioMode ? FOOTER_H : 0);
+}
+
+void quoteDisplayOrder(int* order) {
+  int ranks[MAX_TICKERS];
+  for (int i = 0; i < tickerCount; ++i) {
+    ranks[i] = strategyBook.active ? Strategy::quoteDisplayRank(tickerData[i].sym.c_str()) : 0;
+  }
+  Display::orderQuotes(ranks, tickerCount, order);
+}
+
+String gridTickerLabel(const String& symbol) {
+  if (!strategyBook.active) return symbol;
+  if (symbol == Strategy::pzu) return "PZU W20+mW40  OKI";
+  if (symbol == Strategy::beta) return "BETA sWIG80  OKI";
+  if (Strategy::tickerAccount(symbol.c_str()) == Strategy::IKE) return symbol + "  IKE";
+  return symbol;
+}
 
 void drawHeader(bool spinnerOnly = false) {
   const int cx = 308, cy = HEADER_H / 2;
 
   if (!spinnerOnly) {
     tft.fillRect(0, 0, 320, HEADER_H, C_HEADER());
-    tft.setTextColor(cfg.darkMode ? TFT_WHITE : TFT_BLACK, C_HEADER());
+    tft.setTextColor(TFT_WHITE, C_HEADER());
     tft.setTextDatum(ML_DATUM);
-    tft.drawString("CYD PORTFOLIO", 8, HEADER_H / 2, 2);
+    tft.drawString(viewMode == VIEW_BALANCES ? "ACCOUNT BALANCES" : "CYD PORTFOLIO", 8, HEADER_H / 2, 2);
 
     if (WiFi.status() == WL_CONNECTED) {
       int bars = (WiFi.RSSI() > -50) ? 4 : (WiFi.RSSI() > -65) ? 3 : (WiFi.RSSI() > -80) ? 2 : 1;
@@ -1387,9 +1470,15 @@ void drawHeader(bool spinnerOnly = false) {
       char buf[16]; struct tm tm; time_t fetchedAt = lastFetchTime.load(); localtime_r(&fetchedAt, &tm);
       strftime(buf, sizeof(buf), "%H:%M", &tm);
       tft.setTextDatum(MC_DATUM);
-      tft.setTextColor(cfg.darkMode ? TFT_WHITE : TFT_BLACK, C_HEADER());
-      tft.drawString(buf, 170, HEADER_H / 2, 2);
+      tft.setTextColor(TFT_WHITE, C_HEADER());
+      tft.drawString(buf, 168, HEADER_H / 2, 2);
     }
+    const int switchWidth = Display::switchRight - Display::switchLeft;
+    tft.fillRoundRect(Display::switchLeft, 2, switchWidth, HEADER_H - 4, 4, C_PANEL());
+    tft.drawRoundRect(Display::switchLeft, 2, switchWidth, HEADER_H - 4, 4, C_LABEL());
+    tft.setTextColor(C_TEXT(), C_PANEL());
+    tft.setTextDatum(MC_DATUM);
+    tft.drawString(viewMode == VIEW_GRID ? "Balances" : "Quotes", Display::switchLeft + switchWidth / 2, cy, 2);
   }
 
   // Fetch spinner updates only its local area
@@ -1415,7 +1504,7 @@ void drawPortfolioFooter() {
     if (computePeriodPL(i, v, p)) { total += v; pl += p; }
     else if (tickerData[i].holdings > 0) anyMissing = true;
   }
-  if (manualCount > 0) {
+  if (manualCount > 0 || strategyBook.active) {
     total += manualValuePLN();
     anyHeld = true;
   }
@@ -1438,20 +1527,24 @@ void drawPortfolioFooter() {
     160, 240 - FOOTER_H / 2, 1);
 }
 
-void drawQuoteGrid(int idx, Quote &q) {
-  int cols = (tickerCount <= 4) ? 1 : 2;
-  int cellW = 320 / cols;
-  int cellH = gridAreaHeight() / ((tickerCount + cols - 1) / cols);
-  int x = (idx % cols) * cellW, y = HEADER_H + (idx / cols) * cellH;
+void drawTile(int x, int y, int w, int h) {
+  tft.fillRect(x + 1, y + 1, w - 2, h - 2, C_PANEL());
+  tft.drawRect(x, y, w, h, C_BORDER());
+}
 
-  tft.fillRect(x + 1, y + 1, cellW - 2, cellH - 2, C_PANEL());
-  tft.drawRect(x, y, cellW, cellH, C_BORDER());
+void drawQuoteGrid(int slot, int idx, const Display::Grid& grid) {
+  const auto& q = tickerData[idx].quote;
+  const int cols = grid.columns, cellW = grid.cellWidth, cellH = grid.cellHeight;
+  const int x = grid.x(slot), y = grid.y(slot);
+  drawTile(x, y, cellW, cellH);
 
-  int mainFont = (cols == 2) ? 1 : 2;
+  const int mainFont = cols == 2 && grid.rows > 3 ? 1 : 2;
+  String label = gridTickerLabel(q.sym);
+  const int labelFont = tft.textWidth(label, mainFont) > cellW - 16 ? 1 : mainFont;
 
   if (!quoteUsable(q)) {
     tft.setTextColor(C_MUTED(), C_PANEL()); tft.setTextDatum(MC_DATUM);
-    tft.drawString(q.sym + " (err)", x + cellW / 2, y + cellH / 2, mainFont); return;
+    tft.drawString(label + " (err)", x + cellW / 2, y + cellH / 2, cols == 2 ? 1 : mainFont); return;
   }
 
   float r = getRateToPLN(q.currency); bool cv = (r > 0 && q.currency != "PLN");
@@ -1466,7 +1559,7 @@ void drawQuoteGrid(int idx, Quote &q) {
 
       tft.setTextDatum(ML_DATUM);
       tft.setTextColor(C_LABEL(), C_PANEL());
-      tft.drawString(q.sym, x + 4, y1, mainFont);
+      tft.drawString(label, x + 4, y1, mainFont);
 
       String priceStr = formatPrice(dP, cv ? "PLN " : getCurrencySymbol(q.currency));
       String pctStr = (q.pct >= 0 ? "+" : "") + String(q.pct, 2) + "%";
@@ -1493,29 +1586,30 @@ void drawQuoteGrid(int idx, Quote &q) {
 
   } else {
       int lines = showPL ? 3 : 2;
-      int rowH = max(cellH / (lines + 1), tft.fontHeight(mainFont) + 4);
+      int rowH = cellH / (lines + 1);
       int y1 = y + rowH;
       int y2 = y + rowH * 2;
 
       tft.setTextDatum(MC_DATUM);
       tft.setTextColor(C_LABEL(), C_PANEL());
-      tft.drawString(q.sym, x + cellW / 2, y1, mainFont);
+      tft.drawString(label, x + cellW / 2, y1, labelFont);
 
       String priceStr = formatPrice(dP, cv ? "PLN " : getCurrencySymbol(q.currency));
       String pctStr = (q.pct >= 0 ? "+" : "") + String(q.pct, 2) + "%";
 
       int gap = 6;
-      int wPrice = tft.textWidth(priceStr, mainFont);
-      int wPct = tft.textWidth(pctStr, mainFont);
+      const int priceFont = tft.textWidth(priceStr, mainFont) + gap + tft.textWidth(pctStr, mainFont) <= cellW - 8 ? mainFont : 1;
+      int wPrice = tft.textWidth(priceStr, priceFont);
+      int wPct = tft.textWidth(pctStr, priceFont);
       int totalW = wPrice + gap + wPct;
       int startX = x + (cellW - totalW) / 2;
 
       tft.setTextDatum(ML_DATUM);
       tft.setTextColor(C_TEXT(), C_PANEL());
-      tft.drawString(priceStr, startX, y2, mainFont);
+      tft.drawString(priceStr, startX, y2, priceFont);
 
       tft.setTextColor(cPct, C_PANEL());
-      tft.drawString(pctStr, startX + wPrice + gap, y2, mainFont);
+      tft.drawString(pctStr, startX + wPrice + gap, y2, priceFont);
 
       if (showPL) {
           double v, pl;
@@ -1541,13 +1635,33 @@ void drawQuoteGrid(int idx, Quote &q) {
       tft.drawCircle(x + cellW - 5, y + 5, 3, C_ALERT());
 }
 
-void drawEmptyGridCell(int idx) {
-  int cols = (tickerCount <= 4) ? 1 : 2;
-  int cellW = 320 / cols;
-  int cellH = gridAreaHeight() / ((tickerCount + cols - 1) / cols);
-  int x = (idx % cols) * cellW, y = HEADER_H + (idx / cols) * cellH;
-  tft.fillRect(x + 1, y + 1, cellW - 2, cellH - 2, C_PANEL());
-  tft.drawRect(x, y, cellW, cellH, C_BORDER());
+void drawBalanceTile(const Display::Grid& grid, int i, const char* name, const char* caption, Money amount, bool available) {
+  const int x = grid.x(i), y = grid.y(i), w = grid.cellWidth, h = grid.cellHeight;
+  drawTile(x, y, w, h);
+  tft.setTextDatum(MC_DATUM);
+  tft.setTextColor(C_LABEL(), C_PANEL());
+  tft.drawString(name, x + w / 2, y + h / 4, 2);
+  tft.setTextColor(C_TEXT(), C_PANEL());
+  const String value = available ? String(double(amount), 2) : String("--");
+  tft.drawString(value, x + w / 2, y + h / 2, tft.textWidth(value, 4) < w - 12 ? 4 : 2);
+  tft.setTextColor(C_LABEL(), C_PANEL());
+  tft.drawString(available ? caption : "No balance entered", x + w / 2, y + h * 3 / 4, 1);
+}
+
+void drawAccountBalances(time_t cutoff) {
+  const Display::Grid grid{4, 2, 2, Display::width / 2, (Display::height - HEADER_H) / 2, HEADER_H};
+  Money ppk;
+  bool hasPPK = false;
+  for (int i = 0; i < manualCount; ++i) {
+    if (!manualAssets[i].ppk) continue;
+    const auto balance = manualBalanceAt(manualAssets[i], cutoff);
+    ppk.cents += balance.valuePLN.cents;
+    hasPPK |= balance.ts > 0 || balance.valuePLN.cents != 0;
+  }
+  drawBalanceTile(grid, 0, "VW Bank", "PLN available", Money::fromCents(strategyBalanceAt(Strategy::VW, cutoff).value), strategyBook.active);
+  drawBalanceTile(grid, 1, "PPK", "PLN last saved", ppk, hasPPK);
+  drawBalanceTile(grid, 2, "EDO / Pekao", "PLN estimated value", Money::fromCents(strategyBalanceAt(Strategy::EDO, cutoff).value), strategyBook.active);
+  drawBalanceTile(grid, 3, "EDO / OKI", "PLN estimated value", Money::fromCents(strategyBalanceAt(Strategy::OkiEDO, cutoff).value), strategyBook.active);
 }
 
 void drawDetailView(int idx) {
@@ -1598,25 +1712,35 @@ void drawDetailView(int idx) {
 
 void drawAll() {
   xSemaphoreTake(dataMutex, portMAX_DELAY);
-  if (detailIdx >= tickerCount) { detailIdx = 0; viewMode = VIEW_GRID; }
+  const int detailIdx = viewMode == VIEW_DETAIL ? getIndexBySym(detailSymbol) : -1;
+  if (viewMode == VIEW_DETAIL && detailIdx < 0) viewMode = VIEW_GRID;
 
   static int prevTickerCount = -1;
   static ViewMode prevViewMode = VIEW_GRID;
   static bool prevPortfolioMode = cfg.portfolioMode;
+  static bool prevDarkMode = cfg.darkMode;
+  static time_t lastBalanceDay = 0;
+  static uint32_t lastBalanceRevision = 0;
 
   drawHeader(false);
 
   if (viewMode == VIEW_GRID) {
-    if (tickerCount != prevTickerCount || prevViewMode != VIEW_GRID || cfg.portfolioMode != prevPortfolioMode) {
-      tft.fillRect(0, HEADER_H, 320, 240 - HEADER_H, C_BG());
+    if (tickerCount != prevTickerCount || prevViewMode != VIEW_GRID || cfg.portfolioMode != prevPortfolioMode || cfg.darkMode != prevDarkMode) {
+      tft.fillRect(0, HEADER_H, Display::width, Display::height - HEADER_H, C_BG());
     }
-    for (int i = 0; i < tickerCount; i++) drawQuoteGrid(i, tickerData[i].quote);
-    if (tickerCount > 0) {
-      int cols = (tickerCount <= 4) ? 1 : 2;
-      int totalCells = cols * ((tickerCount + cols - 1) / cols);
-      for (int i = tickerCount; i < totalCells; i++) drawEmptyGridCell(i);
-    }
+    const Display::Grid grid = quoteGrid();
+    int order[MAX_TICKERS]; quoteDisplayOrder(order);
+    for (int i = 0; i < tickerCount; ++i) drawQuoteGrid(i, order[i], grid);
+    for (int i = tickerCount; i < grid.rows * grid.columns; ++i)
+      drawTile(grid.x(i), grid.y(i), grid.cellWidth, grid.cellHeight);
     if (cfg.portfolioMode) drawPortfolioFooter();
+  } else if (viewMode == VIEW_BALANCES) {
+    const time_t cutoff = historyDayEnd(time(nullptr));
+    const uint32_t revision = persistentStore.revision();
+    if (prevViewMode != VIEW_BALANCES || cfg.darkMode != prevDarkMode || cutoff != lastBalanceDay || revision != lastBalanceRevision) {
+      drawAccountBalances(cutoff);
+      lastBalanceDay = cutoff; lastBalanceRevision = revision;
+    }
   } else {
     drawDetailView(detailIdx);
   }
@@ -1624,6 +1748,7 @@ void drawAll() {
   prevTickerCount = tickerCount;
   prevViewMode = viewMode;
   prevPortfolioMode = cfg.portfolioMode;
+  prevDarkMode = cfg.darkMode;
   xSemaphoreGive(dataMutex);
 }
 
@@ -1635,20 +1760,26 @@ void handleTouch() {
     lastTouchAction = millis();
 
     TS_Point p = touch.getPoint();
-    int tx = constrain(map(p.x, TOUCH_MIN, TOUCH_MAX, 0, 320), 0, 319);
-    int ty = constrain(map(p.y, TOUCH_MIN, TOUCH_MAX, 0, 240), 0, 239);
-    if (ty < HEADER_H) return;
-
-    if (viewMode == VIEW_GRID) {
-      if (ty >= HEADER_H + gridAreaHeight()) return;
-      if (tickerCount == 0) return;
-      int cols = (tickerCount <= 4) ? 1 : 2;
-      int idx = ((ty - HEADER_H) / (gridAreaHeight() / ((tickerCount + cols - 1) / cols))) * cols
-        + (tx / (320 / cols));
-      if (idx >= 0 && idx < tickerCount) { detailIdx = idx; viewMode = VIEW_DETAIL; drawAll(); }
-    } else {
-      viewMode = VIEW_GRID; drawAll();
+    int tx = constrain(map(p.x, TOUCH_MIN, TOUCH_MAX, 0, Display::width), 0, Display::width - 1);
+    int ty = constrain(map(p.y, TOUCH_MIN, TOUCH_MAX, 0, Display::height), 0, Display::height - 1);
+    if (Display::tappedViewSwitch(tx, ty, HEADER_H)) {
+      viewMode = viewMode == VIEW_GRID ? VIEW_BALANCES : VIEW_GRID;
+      drawAll();
+      return;
     }
+    if (ty < HEADER_H || viewMode == VIEW_BALANCES) return;
+    if (viewMode == VIEW_DETAIL) {
+      viewMode = VIEW_GRID; drawAll();
+      return;
+    }
+    xSemaphoreTake(dataMutex, portMAX_DELAY);
+    const int slot = quoteGrid().indexAt(tx, ty);
+    if (slot >= 0) {
+      int order[MAX_TICKERS]; quoteDisplayOrder(order);
+      detailSymbol = tickerData[order[slot]].sym; viewMode = VIEW_DETAIL;
+    }
+    xSemaphoreGive(dataMutex);
+    if (slot >= 0) drawAll();
   }
   if (!isDown) touchWasDown = false;
 }
@@ -1671,16 +1802,45 @@ void handlePortfolio() {
   const time_t cutoff = historyDayEnd(time(nullptr));
   xSemaphoreTake(dataMutex, portMAX_DELAY);
   dark = cfg.darkMode;
+  doc["revision"] = persistentStore.revision(); doc["dayEnd"] = cutoff;
+  if (strategyBook.active) {
+    doc["strategy"] = true;
+    doc["strategyYear"] = Strategy::year;
+    doc["okiSavingsThreshold"] = Strategy::okiSavingsThreshold;
+    doc["okiThreshold"] = Strategy::okiThreshold;
+    for (int i = Strategy::VW; i < Strategy::AccountCount; ++i) {
+      JsonObject position = positions.add<JsonObject>();
+      position["name"] = Strategy::names[i]; position["kind"] = "strategy"; position["account"] = i;
+    }
+    for (const auto& allocation : Strategy::plan) {
+      JsonArray row = doc["plan"].add<JsonArray>();
+      row.add(allocation.account); row.add(allocation.name); row.add(allocation.monthly);
+    }
+    for (const auto& op : strategyBook.operations) {
+      if (op.date > cutoff) continue;
+      if (op.kind == Strategy::Deposit || (op.kind == Strategy::BondBuy && op.from == Strategy::Outside)) {
+        JsonArray row = doc["contributions"].add<JsonArray>();
+        row.add(op.date); row.add(op.to); row.add(op.cents);
+      }
+    }
+  }
   for (int i = 0; i < tickerCount; i++) {
-    if (tickerData[i].lotCount == 0 || tickerData[i].lots[0].ts > cutoff) continue;
+    const Strategy::Account account = Strategy::tickerAccount(tickerData[i].sym.c_str());
+    const bool planned = strategyBook.active && account == Strategy::OKI;
+    if (!planned && (tickerData[i].lotCount == 0 || tickerData[i].lots[0].ts > cutoff)) continue;
     JsonObject position = positions.add<JsonObject>();
     position["name"] = tickerData[i].sym;
     position["kind"] = "ticker";
+    if (strategyBook.active && account != Strategy::Outside) position["account"] = account;
     for (int k = 0; k < tickerData[i].lotCount; ++k) {
       const Lot& lot = tickerData[i].lots[k];
       if (lot.ts > cutoff) break;
       JsonArray flow = doc["cashFlows"].add<JsonArray>();
       flow.add((int64_t)lot.ts); flow.add((double)lot.qty * lot.pricePLN);
+      if (strategyBook.active && tickerData[i].sym == "BTC-USD" && lot.qty > 0) {
+        JsonArray row = doc["contributions"].add<JsonArray>();
+        row.add(lot.ts); row.add(Strategy::Outside); row.add(Money(double(lot.qty) * lot.pricePLN).cents);
+      }
     }
   }
   for (int i = 0; i < manualCount; i++) {
@@ -1688,6 +1848,7 @@ void handlePortfolio() {
     JsonObject position = positions.add<JsonObject>();
     position["name"] = manualAssets[i].name;
     position["kind"] = "manual";
+    if (strategyBook.active && manualAssets[i].name == Strategy::names[Strategy::Toyota]) position["legacy"] = true;
   }
   xSemaphoreGive(dataMutex);
   String data = scriptSafeJson(doc);
@@ -1701,7 +1862,7 @@ void handlePortfolio() {
   server.sendContent(String("<!DOCTYPE html><html lang='en' data-theme='")
     + (dark ? "dark" : "light") + "'>");
   server.sendContent_P(PORTFOLIO_HEAD);
-  server.sendContent("</head><body><main>");
+  server.sendContent_P("</head><body>");
   server.sendContent_P(PORTFOLIO_HTML);
   server.sendContent("<script type='application/json' id='portfolio-config'>" + data + "</script>");
   server.sendContent_P(REQUEST_SCRIPT);
@@ -1728,6 +1889,8 @@ void handleRoot() {
   for (int i = 0; i < localRateCount; ++i) localRates[i] = exchangeRates[i];
   int localCount = tickerCount;
   int localManualCount = manualCount;
+  const double strategyValue = strategyTotal(cutoff, false), strategyGain = strategyTotal(cutoff, true);
+  const bool strategyActive = strategyBook.active;
   AppConfig localCfg = cfg;
 
   for (int i = 0; i < localCount; i++) {
@@ -1736,7 +1899,7 @@ void handleRoot() {
   }
   for (int i = 0; i < localManualCount; i++) {
     const auto& account = manualAssets[i];
-    const auto current = manualBalanceAt(account, cutoff);
+    const auto current = displayedManualBalance(account, cutoff);
     localManual[i] = {account.name, manualVersion(account), current.valuePLN, current.gainPLN,
       account.ppk, current.ts, account.historyCount ? account.history[account.historyCount - 1].ts : 0};
   }
@@ -1748,6 +1911,8 @@ void handleRoot() {
   for (int i = 0; i < localCount; ++i) {
     names.add(localData[i].sym);
     config["lotCounts"][localData[i].sym] = localData[i].lotCount;
+    if (strategyActive && (localData[i].opening.date || Strategy::tickerAccount(localData[i].sym.c_str()) != Strategy::Outside))
+      config["managedTickers"].add(localData[i].sym);
   }
   config["range"] = localCfg.chartRange;
   config["revision"] = persistentStore.revision();
@@ -1764,6 +1929,11 @@ void handleRoot() {
     String symLink = "<a href='https://finance.yahoo.com/quote/" + urlEncode(rawSym)
       + "/' target='_blank' rel='noopener'>" + htmlEscape(rawSym) + "</a>";
 
+    if (strategyActive) {
+      const auto account = Strategy::tickerAccount(rawSym.c_str());
+      if (account == Strategy::IKE || account == Strategy::OKI)
+        symLink += String(" <span class='hint2'>") + (account == Strategy::IKE ? "IKE" : "OKI") + "</span>";
+    }
     float rate = localData[i].quote.currency == "PLN" ? 1.0f : 0.0f;
     for (int r = 0; r < localRateCount; ++r)
       if (localRates[r].curr == localData[i].quote.currency && freshTimestamp(localRates[r].asOf, nowForRates, MAX_QUOTE_AGE)) rate = localRates[r].rate;
@@ -1801,7 +1971,7 @@ void handleRoot() {
       + "</tr>";
   }
 
-  double manualVal = 0, manualGain = 0;
+  double manualVal = strategyValue, manualGain = strategyGain;
   String manualRows = "";
   for (int i = 0; i < localManualCount; i++) {
     manualVal += localManual[i].valuePLN;
@@ -1813,12 +1983,13 @@ void handleRoot() {
       snapDate = String(snapBuf);
     }
     manualRows += savingsRow(i, localManual[i].ppk, htmlEscape(localManual[i].name), snapDate,
-      localManual[i].valuePLN, localManual[i].gainPLN);
+      localManual[i].valuePLN, localManual[i].gainPLN, strategyActive && localManual[i].name == Strategy::names[Strategy::Toyota]);
     JsonObject account = config["manual"].add<JsonObject>();
     account["id"] = i; account["name"] = localManual[i].name;
     account["kind"] = localManual[i].ppk ? "ppk" : "savings";
     account["value"] = localManual[i].valuePLN; account["gain"] = localManual[i].gainPLN;
     account["version"] = localManual[i].version;
+    if (strategyActive && localManual[i].name == Strategy::names[Strategy::Toyota]) account["legacy"] = true;
     if (localManual[i].lastScheduled > cutoff) account["scheduled"] = true;
   }
 
@@ -1841,7 +2012,7 @@ void handleRoot() {
 
     String field = htmlEscape(localData[i].sym);
     holdRows += "<tr data-symbol='" + field + "'><td>" + field + "</td>"
-      + "<td data-label='Qty' class='tnowrap'>" + String(qty, 4) + "</td>"
+      + "<td data-label='Qty' class='tnowrap'>" + String(qty, localData[i].sym == "BTC-USD" ? 8 : 4) + "</td>"
       + "<td data-label='Avg Cost' class='tnowrap'>" + (qty > 0 ? String(avgCost, 2) : "&mdash;") + "</td>"
       + "<td data-label='P&amp;L' class='tnowrap' style='color:" + plClr + "'>" + plStr + "</td>"
       + "<td data-label='Alert High'><input class='inp' type='number' aria-label='Alert high for " + field + "' name='ahi_" + field
@@ -1855,7 +2026,14 @@ void handleRoot() {
 
   String tickerOptions = "";
   for (int i = 0; i < localCount; i++) {
-    tickerOptions += "<option value='" + htmlEscape(localData[i].sym) + "'>" + htmlEscape(localData[i].sym) + "</option>";
+    const String symbol = localData[i].sym;
+    String label = symbol;
+    if (strategyActive) {
+      if (symbol == Strategy::pzu) label = "PZU WIG20 + mWIG40 (OKI)";
+      else if (symbol == Strategy::beta) label = "BETA sWIG80TR (OKI)";
+      else if (Strategy::tickerAccount(symbol.c_str()) == Strategy::IKE) label += " (IKE)";
+    }
+    tickerOptions += "<option value='" + htmlEscape(symbol) + "'>" + htmlEscape(label) + "</option>";
   }
 
   std::unique_ptr<TransactionRef[]> txOrder(new (std::nothrow) TransactionRef[MAX_TICKERS * MAX_LOTS]);
@@ -1962,6 +2140,10 @@ uint32_t requestHash(const char* op) {
   uint32_t hash = crcBytes(~0U, (const uint8_t*)op, strlen(op));
   const char* keys[] = {"lt", "ld", "lq", "lp", "lk", "lo", "lv"};
   for (const char* key : keys) { String value = server.arg(key); hash = crcBytes(hash, (const uint8_t*)value.c_str(), value.length()); const uint8_t separator = 0; hash = crcBytes(hash, &separator, 1); }
+  if (strcmp(op,"strategy") == 0) {
+    const String payload = server.arg("payload");
+    hash = crcBytes(hash, (const uint8_t*)payload.c_str(), payload.length());
+  }
   if (strcmp(op,"restore") == 0) {
     const char* restoreKeys[] = {"restoreKind","restoreToken"};
     for (const char* key : restoreKeys) { String value=server.arg(key); hash=crcBytes(hash,(const uint8_t*)value.c_str(),value.length()); const uint8_t separator=0; hash=crcBytes(hash,&separator,1); }
@@ -2029,7 +2211,10 @@ void handleSave() {
   for (int i = 0; ok && i < tickerCount; ++i) {
     bool retained = false;
     for (int k = 0; k < nextCount; ++k) if (updated[k].sym == tickerData[i].sym) retained = true;
-    if (!retained && tickerData[i].lotCount > 0 && server.arg("confirmremove") != "1") {
+    if (!retained && strategyBook.active && (tickerData[i].opening.date || Strategy::tickerAccount(tickerData[i].sym.c_str()) != Strategy::Outside)) {
+      ok = false; message = "This position is linked to the 2027 strategy ledger.";
+    }
+    if (ok && !retained && tickerData[i].lotCount > 0 && server.arg("confirmremove") != "1") {
       ok = false; message = "Removing a ticker with transactions requires confirmation. Download a backup first.";
     }
   }
@@ -2070,6 +2255,7 @@ void handleSaveManual() {
   time_t now = time(nullptr);
   xSemaphoreTake(dataMutex, portMAX_DELAY);
   for (int i = 0; i < manualCount; ++i) {
+    if (legacyToyota(manualAssets[i].name)) ok = false;
     for (int k = 0; k < manualAssets[i].historyCount; ++k) {
       if (manualAssets[i].history[k].kind != ManualLegacy) ok = false;
     }
@@ -2079,7 +2265,7 @@ void handleSaveManual() {
     String name = server.arg("mname" + String(i)); name.trim();
     Money value, gain;
     time_t ts = parseDateYMD(server.arg("mdate" + String(i)));
-    if (name.isEmpty() || name.length() > 60 || !readMoneyNumber("mvalue" + String(i), value)
+    if (name.isEmpty() || name.length() > 60 || reservedStrategyAccount(name) || !readMoneyNumber("mvalue" + String(i), value)
         || !readMoneyNumber("mgain" + String(i), gain) || value < 0 || ts <= 0
         || now < NTP_SYNC_MIN_EPOCH || ts > historyDayEnd(now)) {
       ok = false; message = "Check the name, amounts and valuation date. Future dates are not supported."; break;
@@ -2127,7 +2313,7 @@ void handleManualAction() {
   int id = -1;
   if (op == "create") {
     Money value, capital;
-    ok = ok && manualCount < MAX_MANUAL_ASSETS && !name.isEmpty() && name.length() <= 60
+    ok = ok && manualCount < MAX_MANUAL_ASSETS && !name.isEmpty() && name.length() <= 60 && !reservedStrategyAccount(name)
       && (server.arg("kind") == "ppk" || server.arg("kind") == "savings")
       && readMoneyNumber("value", value) && value >= 0
       && readMoneyNumber("capital", capital) && capital >= 0
@@ -2140,6 +2326,9 @@ void handleManualAction() {
     } else message = "Check the opening balance and contributions. Names must be unique; the limit is four accounts.";
   } else {
     ok = ok && readInteger("id", id, 0, manualCount - 1);
+    if (ok && legacyToyota(manualAssets[id].name)) {
+      ok = false; message = "Toyota Bank history is archived. Record new movements in 2027 Strategy.";
+    }
     if (ok && server.arg("version") != manualVersion(manualAssets[id])) {
       ok = false; message = "This account has changed. Refresh and check whether the operation was already saved before retrying.";
     }
@@ -2160,7 +2349,7 @@ void handleManualAction() {
       for (int i = id + 1; i < manualCount; ++i) manualAssets[i - 1] = manualAssets[i];
       manualAssets[--manualCount] = ManualAsset{};
     } else if (ok && op == "edit") {
-      ok = !name.isEmpty() && name.length() <= 60
+      ok = !name.isEmpty() && name.length() <= 60 && !reservedStrategyAccount(name)
         && (server.arg("kind") == "ppk" || server.arg("kind") == "savings");
       for (int i = 0; i < manualCount; ++i) if (i != id && manualAssets[i].name == name) ok = false;
       if (ok) { next->name = name; next->ppk = server.arg("kind") == "ppk"; manualAssets[id] = *next; }
@@ -2230,7 +2419,7 @@ void handleAddLot() {
   int t = getIndexBySym(sym);
   if (ok && t >= 0 && tickerData[t].lotCount < MAX_LOTS && nextLotId < UINT32_MAX) {
     ok = addLot(t, ts, qty, price);
-    if (ok && !validLotSequence(tickerData[t].lots, tickerData[t].lotCount)) {
+    if (ok && !validLotSequence(tickerData[t].lots, tickerData[t].lotCount, tickerData[t].opening)) {
       // addLot is stable for same-day entries; find the new entry's insertion point.
       int pos = tickerData[t].lotCount-1;
       for (int i = 0; i < tickerData[t].lotCount; ++i) if (tickerData[t].lots[i].ts > ts) { pos = i-1; break; }
@@ -2260,7 +2449,7 @@ void handleDelLot() {
   if (t >= 0 && k >= 0 && server.arg("lv") == lotVersion(tickerData[t].lots[k])) {
     Lot backup = tickerData[t].lots[k];
     deleteLot(t, k);
-    ok = validLotSequence(tickerData[t].lots, tickerData[t].lotCount);
+    ok = validLotSequence(tickerData[t].lots, tickerData[t].lotCount, tickerData[t].opening);
     if (!ok) {
       // Restore at the same index; same-day transaction order must not change.
       for (int i = tickerData[t].lotCount; i > k; --i) tickerData[t].lots[i] = tickerData[t].lots[i-1];
@@ -2299,8 +2488,8 @@ void handleEditLot() {
       ok = addLot(next, ts, qty, price);
       if (ok) { int pos = tickerData[next].lotCount - 1; for (int i = 0; i < tickerData[next].lotCount; ++i) if (tickerData[next].lots[i].ts > ts) { pos = i-1; break; } tickerData[next].lots[pos].id = backup.id; }
     }
-    if (ok) ok = validLotSequence(tickerData[old].lots, tickerData[old].lotCount)
-      && validLotSequence(tickerData[next].lots, tickerData[next].lotCount);
+    if (ok) ok = validLotSequence(tickerData[old].lots, tickerData[old].lotCount, tickerData[old].opening)
+      && validLotSequence(tickerData[next].lots, tickerData[next].lotCount, tickerData[next].opening);
     if (!ok) { tickerData[old] = *original; if (next != old) tickerData[next] = *target; }
     else { refreshHoldings(tickerData[old]); if (next != old) refreshHoldings(tickerData[next]); }
   } else ok = false;
@@ -2357,7 +2546,8 @@ void handleApiQuotes() {
       double price = (double)ticker.quote.price*rates[i];
       doc["pricePLN"] = price; doc["plPLN"] = qty > 0 ? price*qty-cost : 0;
     } else { doc["pricePLN"] = nullptr; doc["plPLN"] = nullptr; }
-    doc["heldQty"] = qty; doc["costBasisPLN"] = cost;
+    char heldQty[32]; formatQuantity(qty, heldQty);
+    doc["heldQty"] = serialized(String(heldQty)); doc["costBasisPLN"] = cost;
     doc["errors"] = ticker.quote.errors;
     doc["valid"] = valid; doc["quoteValid"] = quoteUsable(ticker.quote); doc["fxValid"] = rates[i] > 0;
     doc["quoteAsOf"] = ticker.quote.asOf; doc["cached"] = ticker.quote.errors > 0;
@@ -2411,7 +2601,8 @@ void handleLivePrices() {
     float qty;
     double value, gain, cost;
     computeCostBasis(ticker, qty, cost);
-    row["qty"] = qty;
+    char heldQty[32]; formatQuantity(qty, heldQty);
+    row["qty"] = serialized(String(heldQty));
     if (qty > 0) row["averageCost"] = cost / qty;
     if (computePeriodPLFor(ticker, value, gain, rate)) {
       row["value"] = value; row["periodPL"] = gain;
@@ -2423,10 +2614,12 @@ void handleLivePrices() {
     }
   }
   const time_t cutoff = historyDayEnd(time(nullptr));
+  totalValue += strategyTotal(cutoff, false); holdingPL += strategyTotal(cutoff, true);
+  haveHoldingPL |= strategyBook.active;
   doc["dayEnd"] = cutoff;
   JsonArray accounts = doc["accounts"].to<JsonArray>();
   for (int i = 0; i < manualCount; ++i) {
-    const auto balance = manualBalanceAt(manualAssets[i], cutoff);
+    const auto balance = displayedManualBalance(manualAssets[i], cutoff);
     JsonObject row = accounts.add<JsonObject>();
     row["id"] = i; row["ts"] = balance.ts;
     row["value"] = (double)balance.valuePLN; row["gain"] = (double)balance.gainPLN;
@@ -2468,6 +2661,14 @@ void handleApiTransactions() {
       char qtyText[32],priceText[32];formatQuantity(lot.qty,qtyText);formatQuantity(lot.pricePLN,priceText);
       doc["qty"] = serialized(String(qtyText)); doc["pricePLN"] = serialized(String(priceText));
       doc["totalPLN"] = (double)lot.qty*lot.pricePLN;
+      if (k == 0 && copy[i].opening.date) {
+        char openingQty[32], openingCost[32];
+        formatQuantity(copy[i].opening.qty, openingQty);
+        formatMoney(Money::fromCents(copy[i].opening.cents), openingCost);
+        doc["openingTs"] = copy[i].opening.date;
+        doc["openingQty"] = serialized(String(openingQty));
+        doc["openingCostPLN"] = serialized(String(openingCost));
+      }
       String json; serializeJson(doc, json);
       if (!first) server.sendContent(",\n");
       server.sendContent(json); first = false;
@@ -2531,6 +2732,7 @@ void handleSavingsEntries() {
   server.sendContent("");
 }
 
+#include "strategy_api.h"
 #include "backup_restore.h"
 
 // --- SETUP & LOOP ---
@@ -2591,6 +2793,9 @@ void setup() {
   server.on("/save", HTTP_POST, handleSave);
   server.on("/savemanual", HTTP_POST, handleSaveManual);
   server.on("/manual-action", HTTP_POST, handleManualAction);
+  server.on("/api/strategy", HTTP_GET, handleStrategy);
+  server.on("/api/strategy-backup", HTTP_GET, handleStrategyBackup);
+  server.on("/strategy-action", HTTP_POST, handleStrategyAction);
   server.on("/api/portfolio-position", HTTP_GET, handlePortfolioPosition);
   server.on("/api/history-job", HTTP_GET, handleHistoryJob);
   server.on("/addlot", HTTP_POST, handleAddLot);

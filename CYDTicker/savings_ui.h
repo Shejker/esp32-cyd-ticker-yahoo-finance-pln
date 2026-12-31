@@ -3,10 +3,10 @@
 
 // The caller escapes the account name before inserting it into HTML.
 String savingsRow(int id, bool ppk, const String& escapedName, const String& date,
-                  double value, double gain) {
+                  double value, double gain, bool legacy = false) {
   String row = "<tr class='manual-row'><td><a class='account-name' href='#account-" + String(id)
     + "' data-account-id='" + String(id) + "' title='Manage account'>" + escapedName
-    + "</a><span class='account-kind'>" + (ppk ? "PPK" : "Savings")
+    + "</a><span class='account-kind'>" + (legacy ? "Legacy" : ppk ? "PPK" : "Savings")
     + " · " + date + "</span></td><td class='tnowrap'>" + String(value, 2)
     + "</td><td class='tnowrap'>" + String(value - gain, 2)
     + "</td><td class='tnowrap " + (gain >= 0 ? String("pl-pos") : String("pl-neg"))
@@ -80,7 +80,7 @@ document.addEventListener('account-balances',function(event){
   cells[2].textContent=(balance.value-balance.gain).toFixed(2);
   cells[3].textContent=(balance.gain>=0?'+':'')+balance.gain.toFixed(2);
   cells[3].classList.toggle('pl-pos',balance.gain>=0);cells[3].classList.toggle('pl-neg',balance.gain<0);
-  link.nextElementSibling.textContent=(account.kind==='ppk'?'PPK':'Savings')+' · '+(balance.ts?dateToday(new Date(balance.ts*1000)):'—');
+  link.nextElementSibling.textContent=(account.legacy?'Legacy':account.kind==='ppk'?'PPK':'Savings')+' · '+(balance.ts?dateToday(new Date(balance.ts*1000)):'—');
  }
 });
 function showGroup(id,show){var group=el(id);group.hidden=!show;group.querySelectorAll('input,select').forEach(function(input){input.disabled=!show;});}
@@ -110,7 +110,7 @@ async function loadLedger(){
    var label=(labels[kind]||labels[0])+(dateToday(new Date(entry[0]*1000))>today?' · Scheduled':'');
    [date,label,prev?money.format(flow):'—',prev?money.format(pnl):'—',money.format(entry[1]/100)].forEach(function(value){row.insertCell().textContent=value;});
    var cell=row.insertCell();
-   if(cfg.storageWritable!==false&&i>0&&(kind!==0||i===entries.length-1)){
+   if(cfg.storageWritable!==false&&!account.legacy&&i>0&&(kind!==0||i===entries.length-1)){
     var button=document.createElement('button');button.type='button';button.className='dellink';button.textContent='×';button.dataset.entry=i;button.dataset.legacy=String(kind===0);
     button.setAttribute('aria-label','Remove '+labels[kind]+' from '+date);cell.appendChild(button);
    }
@@ -144,7 +144,7 @@ function open(op,id,alreadyOpen){
  var title={create:'Add Savings / PPK',edit:'Account Name and Type',savings:'Deposit / Interest','ppk-deposit':'New PPK Contributions',valuation:current&&current.kind==='ppk'?'Update Valuation':'Update Balance',history:'History',delete:'Remove Account'};
  var actions=el('manualAction');actions.replaceChildren();
  if(current){[current.kind==='ppk'?'ppk-deposit':'savings','valuation','history','edit','delete'].forEach(function(action){actions.add(new Option(title[action],action));});actions.value=op;}
- showGroup('manualActionPicker',!!current);el('manualDeleteNotice').hidden=op!=='delete';el('manualSubmit').textContent=op==='delete'?'Remove account':'Save';
+ showGroup('manualActionPicker',!!current&&!current.legacy);el('manualDeleteNotice').hidden=op!=='delete';el('manualSubmit').textContent=op==='delete'?'Remove account':'Save';
  el('manualTitle').textContent=title[op]+(current?' — '+current.name:'');
  el('manualBase').textContent=current?'Current balance: '+money.format(current.value)+' PLN · net contributions: '+money.format(current.value-current.gain)+' PLN · profit/loss: '+money.format(current.gain)+' PLN':'';
  showGroup('manualIdentity',op==='create'||op==='edit');showGroup('manualOpening',op==='create');showGroup('manualSavings',op==='savings');showGroup('manualPPK',op==='ppk-deposit');showGroup('manualValuation',op==='ppk-deposit'||op==='valuation');showGroup('manualDateGroup',op!=='edit'&&op!=='delete'&&op!=='history');
@@ -157,7 +157,7 @@ function open(op,id,alreadyOpen){
  if(op==='history')loadLedger();
 }
 document.getElementById('manualRows').addEventListener('click',function(event){var link=event.target.closest('[data-account-id]');if(!link)return;event.preventDefault();var id=Number(link.dataset.accountId),account=accounts.find(function(a){return a.id===id;});
- if(account)open(account.kind==='ppk'?'ppk-deposit':'savings',id);
+ if(account)open(account.legacy?'history':account.kind==='ppk'?'ppk-deposit':'savings',id);
 });
 el('manualAction').onchange=function(){if(current)open(this.value,current.id,true);};
 el('manualKind').onchange=syncName;

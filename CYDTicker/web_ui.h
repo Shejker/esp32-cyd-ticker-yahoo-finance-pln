@@ -5,6 +5,7 @@
 #include "tracker_script.h"
 #include "savings_ui.h"
 #include "backup_ui.h"
+#include "strategy_ui.h"
 
 struct TrackerPage {
   bool dark, portfolio, anyMissing, anyRealPL;
@@ -82,6 +83,14 @@ a{color:#0af;text-decoration:none}.page-tabs{display:flex;gap:8px;margin-bottom:
   #holdings td:nth-child(n+5){grid-column:span 3}
   .txform>*{min-width:0}
 }
+#strategy-card details{margin:12px 0}#strategy-card summary{cursor:pointer;font-size:12px;padding:5px 0}#strategy-card [role=status]:empty{display:none}
+.tracker-toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:-4px 0 16px}.tracker-toolbar button,.tracker-toolbar a{margin:0;width:auto;padding:8px 11px;font-size:12px;border-radius:6px}.tracker-toolbar a{border:1px solid var(--border)}
+.text-button{font:inherit;color:#0af;background:none;margin:0;padding:0;width:auto}.text-button:hover{background:none;text-decoration:underline}
+#operationDialog .operation-choice{display:block;width:100%;margin:7px 0 0;padding:10px 12px;text-align:left;background:var(--input);color:var(--text);border:1px solid var(--input-border);font-size:12px}
+#operationDialog .operation-choice:hover,#operationDialog .operation-choice:focus-visible{border-color:#0af}.operation-choice small{display:block;margin-top:3px;color:var(--muted);font-size:10px;font-weight:400}
+#settingsDialog .settings-section{border-bottom:1px solid var(--border);padding:0 0 14px;margin:0 0 14px}.settings-section h3{margin-bottom:6px}#strategy-card{border-top:1px solid var(--border);margin-top:16px;padding-top:16px}
+#strategy-balances td{font-variant-numeric:tabular-nums}#transactionHistory{margin-top:18px}#transactionHistory summary{cursor:pointer;font-size:12px;margin-bottom:8px}
+.txform label{margin:0 0 3px}.txform select{min-width:0}.txform input{min-width:0}#operations-help{margin-top:10px}
 )CSS";
 
 static const char TRACKER_STARTUP[] PROGMEM = R"HTML(
@@ -160,7 +169,7 @@ void sendRootHtml(WebServer& server, const TrackerPage& page, SendTransactions s
   };
   String h;
 
-  h = F("<h1>ESP32 &middot; CYD</h1><h2>Portfolio Tracker</h2><nav class='page-tabs' aria-label='Pages'><a href='/' aria-current='page'>Tracker</a><a href='/portfolio'>Charts</a><button type='button' class='settings-button' id='settingsOpen' aria-label='Settings' title='Settings'>&#9881;&#65038;</button></nav><div class='card' id='livePrices'><h3>Live Prices</h3><div class='tbl-wrap'>");
+  h = F("<h1>ESP32 &middot; CYD</h1><h2>Portfolio Tracker</h2><nav class='page-tabs' aria-label='Pages'><a href='/' aria-current='page'>Tracker</a><a href='/portfolio'>Charts</a><button type='button' class='settings-button' id='settingsOpen' aria-label='Settings' title='Settings'>&#9881;&#65038;</button></nav><div class='tracker-toolbar'><button type='button' id='operationOpen' disabled>Record operation</button><a href='#transactions'>Transactions</a><a href='#accounts'>Accounts</a></div><div class='card' id='livePrices'><h3>Live Prices</h3><div class='tbl-wrap'>");
   h += F("<table><thead><tr><th>Symbol</th><th>Price (PLN)</th><th>Change (");
   h += rangeLabel;
   h += F(")</th><th>Value (PLN)</th><th>P&amp;L (");
@@ -186,12 +195,12 @@ void sendRootHtml(WebServer& server, const TrackerPage& page, SendTransactions s
     sendMarkup(h);
   }
 
-  h = F("<p id='liveStatus' class='meta' role='status'></p><div class='meta'><a id='forceLiveRefresh' href='/refresh'>Force Refresh</a> &nbsp;|&nbsp; <a href='/api/quotes' target='_blank'>JSON API</a></div></div><form id='cfgform' method='POST' action='/save'><input type='hidden' name='confirmremove' id='confirmRemove' value='0'><div class='card'><h3>Tickers</h3><label>Up to 8 symbols &mdash; all converted and displayed in PLN</label><div id='tl'></div><button type='button' class='addbtn' id='tickerAdd' onclick='addT()'>+ Add Ticker</button><input type='hidden' name='tickers' id='th'></div>");
-  h += F("<div class='card'><h3>Chart Period</h3><label>Period for % change, sparkline, and the Live Prices P&amp;L column (real cost-basis P&amp;L in Holdings &amp; Alerts is unaffected)</label><div class='rg' id='rg'></div><input type='hidden' name='range' id='ri' value='");
+  h = F("<p id='liveStatus' class='meta' role='status'></p><div class='meta'><a id='forceLiveRefresh' href='/refresh'>Force Refresh</a> &nbsp;|&nbsp; <button type='button' class='text-button' id='manageTickers'>Manage tickers</button> &nbsp;|&nbsp; <a href='/api/quotes' target='_blank' rel='noopener'>JSON API</a></div></div><form id='cfgform' method='POST' action='/save'><input type='hidden' name='confirmremove' id='confirmRemove' value='0'><dialog id='settingsDialog' aria-labelledby='settingsTitle'><div class='settings-heading'><h3 id='settingsTitle'>Settings</h3><button type='button' class='settings-close' id='settingsClose' aria-label='Close settings'>&#10005;</button></div><div class='settings-content'><section class='settings-section' id='tickerSettings'><h3>Tickers</h3><p class='hint'>Up to 8 symbols. The CYD shows every ticker on the Quotes screen.</p><div id='tl'></div><button type='button' class='addbtn' id='tickerAdd' onclick='addT()'>+ Add Ticker</button><input type='hidden' name='tickers' id='th'></section>");
+  h += F("<section class='settings-section'><h3>Quote Period</h3><p class='hint'>Applies to price change, sparklines and market P&amp;L.</p><div class='rg' id='rg'></div><input type='hidden' name='range' id='ri' value='");
   h += chartRange;
-  h += F("'><div class='hint'>Save &amp; Apply to reload data.</div></div>");
+  h += F("'></section>");
   
-  h += F("<dialog id='settingsDialog' aria-labelledby='settingsTitle'><div class='settings-heading'><h3 id='settingsTitle'>Settings</h3><button type='button' class='settings-close' id='settingsClose' aria-label='Close settings'>&#10005;</button></div><div class='settings-content'><h3>Display</h3><label>Refresh Interval (seconds)</label><input class='inp' type='number' name='refresh' min='");
+  h += F("<h3>Display</h3><label>Refresh Interval (seconds)</label><input class='inp' type='number' name='refresh' min='");
   h += String(minRefresh);
   h += F("' max='3600' value='");
   h += refreshSec;
@@ -223,23 +232,22 @@ void sendRootHtml(WebServer& server, const TrackerPage& page, SendTransactions s
   h = F("</dialog></form>");
   sendMarkup(h);
 
-  h = F("<div class='card' id='transactions'><h3>Transactions (Cost Basis)</h3><div class='tbl-wrap'><table><thead><tr><th>Symbol</th><th>Date</th><th>Qty</th><th>Price PLN/Unit</th><th>Total PLN</th><th></th></tr></thead><tbody>");
-  sendMarkup(h);
-  sendTransactions();
-  h = "";
-  h += F("</tbody></table></div><div id='txRows'></div><button type='button' class='addbtn' id='txAddBtn' onclick='addTxRow()'>+ Add Another</button><input type='hidden' id='txLotIdx' value=''><input type='hidden' id='txLotOrigSym' value=''><div class='row' style='width:100%;gap:8px;margin-top:10px'><button type='button' id='txSubmitBtn' style='margin-top:0;flex:1' onclick='submitTx()'>+ Add Transaction</button><button type='button' id='txCancelBtn' class='fetchbtn' hidden onclick='cancelEdit()'>Cancel</button></div><span class='hint2' id='fetchStatus'></span>");
-  sendMarkup(h);
+  server.sendContent_P("<dialog id='operationDialog' aria-labelledby='operationTitle'><div class='settings-heading'><h3 id='operationTitle'>Record operation</h3><button type='button' class='settings-close' id='operationClose' aria-label='Close operation picker'>&#10005;</button></div><button type='button' class='operation-choice' id='operationTrade'>Buy / sell a ticker<small>ETF, Bitcoin, gold or another listed position</small></button><div id='operationAccounts'></div><button type='button' class='operation-choice' id='operationCash' hidden>Cash movement<small>Deposit, withdrawal, transfer, interest or fee</small></button><button type='button' class='operation-choice' id='operationBonds' hidden>EDO bonds<small>Purchase, interest rate or redemption</small></button></dialog>");
 
-  h = F("<template id='txRowTpl'><div class='trow-group' data-idx='__IDX__'><div class='txform'><select class='inp' id='txSym__IDX__'>");
+  server.sendContent_P("<section class='card' id='transactions'><h3>Transactions (Cost Basis)</h3><div id='txRows'></div><button type='button' class='addbtn' id='txAddBtn' onclick='addTxRow()'>+ Add Another</button><input type='hidden' id='txLotIdx' value=''><input type='hidden' id='txLotOrigSym' value=''><div class='row' style='width:100%;gap:8px;margin-top:10px'><button type='button' id='txSubmitBtn' style='margin-top:0;flex:1' onclick='submitTx()'>+ Add Transaction</button><button type='button' id='txCancelBtn' class='fetchbtn' hidden onclick='cancelEdit()'>Cancel</button></div><span class='hint2' id='fetchStatus' role='status'></span>");
+  h = F("<template id='txRowTpl'><div class='trow-group' data-idx='__IDX__'><div class='txform'><div><label for='txSym__IDX__'>Ticker</label><select class='inp' id='txSym__IDX__'>");
   h += tickerOptions;
-  h += F("</select><input class='inp' type='date' id='txDate__IDX__' required><input class='inp' type='number' id='txQty__IDX__' step='any' placeholder='Buy / sell qty' required><div class='pricerow'><input class='inp' type='number' id='txPrice__IDX__' step='any' min='0' placeholder='Price' aria-label='Price in PLN per unit' required><button type='button' class='fetchbtn' id='txFetch__IDX__' onclick='fetchHistPrice(__IDX__)'>&#8635; Fetch</button></div></div><div class='row' style='justify-content:space-between;margin-top:4px'><span class='hint2' id='txRowStatus__IDX__'></span><button type='button' class='rmtext' id='txRmBtn__IDX__' onclick='removeTxRow(__IDX__)'>&#10005; Remove</button></div></div></template>");
-  h += F("<div class='hint'>Positive qty = buy, negative = sell. Pick any date, including past purchases you still need to backfill. Your real cost-basis P&amp;L (average-cost method, from these prices) is shown in Holdings &amp; Alerts below, independent of the chart period. The Fetch button looks up that date's closing price and same-day exchange rate; double-check it against your broker statement before saving. Use + Add Another to enter several transactions before saving them together. Use &#9998; on a row to edit it (fills this form in edit mode) or &#10005; to delete it.</div><div class='hint backup-note'>Keep a copy of your saved transactions outside the device before reflashing or erasing it. <a class='backup-link' href='/api/transactions' download='transactions.json' aria-label='Download Transactions Backup'>Download Backup</a></div></div>");
+  h += F("</select></div><div><label for='txDate__IDX__'>Trade date</label><input class='inp' type='date' id='txDate__IDX__' required></div><div><label for='txQty__IDX__'>Quantity</label><input class='inp' type='number' id='txQty__IDX__' step='any' placeholder='Buy (+) / sell (-)' required></div><div><label for='txPrice__IDX__'>Price per unit (PLN)</label><div class='pricerow'><input class='inp' type='number' id='txPrice__IDX__' step='any' min='0' required><button type='button' class='fetchbtn' id='txFetch__IDX__' onclick='fetchHistPrice(__IDX__)'>&#8635; Fetch</button></div></div></div><div class='row' style='justify-content:space-between;margin-top:4px'><span class='hint2' id='txRowStatus__IDX__'></span><button type='button' class='rmtext' id='txRmBtn__IDX__' onclick='removeTxRow(__IDX__)'>&#10005; Remove</button></div></div></template>");
   sendMarkup(h);
+  server.sendContent_P("<p class='hint' id='operations-help'>Fetch uses the closing price and exchange rate for the selected date. For IKE and OKI, record the account funding as a cash movement.</p><details id='transactionHistory' open><summary>Transaction history</summary><div class='tbl-wrap'><table><thead><tr><th>Symbol</th><th>Date</th><th>Qty</th><th>Price PLN/Unit</th><th>Total PLN</th><th></th></tr></thead><tbody>");
+  sendTransactions();
+  server.sendContent_P("</tbody></table></div></details><div class='hint backup-note'>Keep a copy of your transactions outside the device. <a class='backup-link' href='/api/transactions' download='transactions.json' aria-label='Download Transactions Backup'>Download Backup</a></div></section>");
 
-  h = F("<div class='card' id='manualAccounts'><h3>Savings &amp; PPK</h3><div class='hint'>Select an account name to record an operation or view its history.</div><div class='tbl-wrap'><table><thead><tr><th>Name</th><th>Balance PLN</th><th>Net Contributions PLN</th><th>Profit / Loss PLN</th></tr></thead><tbody id='manualRows'>");
-  sendMarkup(h);
+  server.sendContent_P("<section class='card' id='accounts' aria-labelledby='accountsTitle'><h3 id='accountsTitle'>Accounts</h3><section id='manualAccounts' aria-labelledby='manualAccountsTitle'><h3 id='manualAccountsTitle'>Savings &amp; PPK</h3><div class='hint'>Select an account to see its date and history.</div><div class='tbl-wrap'><table><thead><tr><th>Name</th><th>Balance PLN</th><th>Net Contributions PLN</th><th>Profit / Loss PLN</th></tr></thead><tbody id='manualRows'>");
   if (!page.manualRows.isEmpty()) server.sendContent(page.manualRows);
-  server.sendContent_P("</tbody></table></div><a href='#add-savings' class='account-add' id='manualAdd'>+ Add Savings / PPK</a><p class='hint' id='manualGlobalStatus' role='status'></p><div class='hint backup-note'>Net contributions = deposits minus withdrawals. Profit/loss excludes employee, employer and government contributions. <a class='backup-link' href='/api/savings-ppk' download='savings-ppk.json' aria-label='Download Savings &amp; PPK Backup'>Download Backup</a></div></div>");
+  server.sendContent_P("</tbody></table></div><a href='#add-savings' class='account-add' id='manualAdd'>+ Add Savings / PPK</a><p class='hint' id='manualGlobalStatus' role='status'></p><div class='hint backup-note'>PPK net contributions include payments from every source. <a class='backup-link' href='/api/savings-ppk' download='savings-ppk.json' aria-label='Download Savings &amp; PPK Backup'>Download Backup</a></div></section>");
+  server.sendContent_P(STRATEGY_HTML);
+  server.sendContent_P("</section>");
   server.sendContent_P(SAVINGS_DIALOG);
 
   h = F("<div class='card' id='holdings'><h3>Holdings &amp; Alerts</h3><div class='tbl-wrap'><table><thead><tr><th>Symbol</th><th>Qty (calc.)</th><th>Avg Cost (PLN)</th><th>P&amp;L (PLN)</th><th>Alert High</th><th>Alert Low</th></tr></thead><tbody id='holdingRows'>");
@@ -268,5 +276,7 @@ void sendRootHtml(WebServer& server, const TrackerPage& page, SendTransactions s
   server.sendContent_P(SAVINGS_SCRIPT);
   server.sendContent_P(TRACKER_SCRIPT);
   server.sendContent_P(RESTORE_SCRIPT);
+  server.sendContent_P(STRATEGY_SCRIPT);
+  server.sendContent_P("</body></html>");
   server.sendContent("");
 }

@@ -83,6 +83,7 @@ bool validateRestoreFile(TickerState* tickers, int& count, ManualAsset* accounts
   time_t earliest = parseCalendarDate("2000-01-01"), latest = historyDayEnd(parseCalendarDate("9999-12-31"));
   bool transactions = restoreUpload.kind == "transactions";
   int replaced = 0, imported = 0, valuations = 0;
+  bool openingSeen[MAX_TICKERS]{};
   xSemaphoreTake(dataMutex, portMAX_DELAY);
   count = tickerCount; manual = 0; nextId = nextLotId;
   if (transactions) {
@@ -108,6 +109,16 @@ bool validateRestoreFile(TickerState* tickers, int& count, ManualAsset* accounts
         tickers[index].sym = symbol; tickers[index].quote.sym = symbol; tickers[index].quote.currency = "USD"; ++count;
       }
       auto& ticker = tickers[index];
+      if (!row["S:openingTs"].isUnbound() || !row["S:openingQty"].isUnbound() || !row["S:openingCostPLN"].isUnbound()) {
+        int64_t stamp = 0; float openingQty; Money openingCost;
+        if (openingSeen[index] || !backupInteger(row["S:openingTs"], stamp) || stamp < earliest || stamp > latest
+            || !parseFiniteNumber(backupNumericToken(row["S:openingQty"]), openingQty) || openingQty <= 0
+            || !backupMoney(row["S:openingCostPLN"], openingCost) || openingCost < 0)
+          return fail("Invalid or duplicated opening reconciliation in the transaction backup.");
+        if (ticker.opening.date && (ticker.opening.date != stamp || ticker.opening.qty != openingQty || ticker.opening.cents != openingCost.cents))
+          return fail("The backup contains a different opening reconciliation.");
+        ticker.opening = {(time_t)stamp, openingQty, openingCost.cents}; openingSeen[index] = true;
+      }
       if (ticker.lotCount == MAX_LOTS || nextId == UINT32_MAX) return fail("Transaction capacity or ID limit exceeded.");
       ticker.lots[ticker.lotCount++] = {date,qty,price,nextId++}; ++imported;
     } else {
@@ -148,10 +159,22 @@ bool validateRestoreFile(TickerState* tickers, int& count, ManualAsset* accounts
   if (transactions) for (int i = 0; i < count; ++i) {
     auto& ticker = tickers[i];
     std::stable_sort(ticker.lots,ticker.lots+ticker.lotCount,[](const Lot& a,const Lot& b){return a.ts < b.ts;});
-    if (!validLotSequence(ticker.lots,ticker.lotCount)) return fail("A sale would exceed the purchased quantity. The backup cannot be restored.");
+    if (ticker.opening.date && (!ticker.lotCount || ticker.lots[0].ts > historyDayEnd(ticker.opening.date)))
+      return fail("The backup omits the transactions preceding a saved opening reconciliation.");
+    if (!validLotSequence(ticker.lots,ticker.lotCount,ticker.opening)) return fail("A sale would exceed the purchased quantity. The backup cannot be restored.");
     refreshHoldings(ticker); summary["names"].add(ticker.sym);
   }
-  else for (int i = 0; i < manual; ++i) summary["names"].add(accounts[i].name);
+  else {
+    for (int i = 0; i < manual; ++i) summary["names"].add(accounts[i].name);
+    if (strategyBook.active) {
+      for (int i = 0; i < manualCount; ++i) if (legacyToyota(manualAssets[i].name)) {
+        const String version = manualVersion(manualAssets[i]);
+        bool retained = false;
+        for (int k = 0; k < manual; ++k) if (manualVersion(accounts[k]) == version) retained = true;
+        if (!retained) return fail("Restore the matching Toyota Bank history while it is linked to the active strategy ledger.");
+      }
+    }
+  }
   summary["kind"] = restoreUpload.kind; summary["count"] = transactions ? imported : manual;
   summary["replacedCount"] = replaced; summary["valuations"] = valuations;
   return true;

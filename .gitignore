@@ -3,3 +3,6 @@ savings-ppk.json
 /backups/
 /CYDTicker/ota_secrets.h
 .DS_Store
+/CYDTicker/portfolio_opening.h
+
+/CYDTicker/build/

@@ -19,6 +19,12 @@ Fork of [MaWe88/esp32-cyd-ticker](https://github.com/MaWe88/esp32-cyd-ticker).
 - Records deposits, interest, PPK contributions and valuations. Future entries take effect on their scheduled date.
 - Includes configurable price alerts, dark and light themes, night dimming, JSON backups and password-protected Wi-Fi firmware updates.
 
+## CYD touchscreen
+
+The **Quotes** grid shows all configured tickers. With six symbols it uses two columns and three rows. Ticker tiles show the current price and price movement. The 2027 strategy puts WEBN and ANAV in the IKE row, PZU and BETA in the OKI row, and BTC and gold in the bottom row. The positions keep this order when their values change. Tap a ticker to view its price chart.
+
+Tap **Balances** in the top bar to see Volkswagen Bank, PPK, EDO in Pekao and EDO in OKI. The tiles use the available cash balance, the last saved PPK valuation and the estimated EDO valuations. Tap **Quotes** to return to the market grid. The CYD opens on Quotes after startup.
+
 ## Install with Arduino IDE
 
 ### Prepare the build
@@ -59,7 +65,7 @@ The web panel is available at the device's IP or at `http://portfolio-tracker.lo
 
 Open the displayed IP in your browser. Amounts are configured in PLN. A quote with missing FX is shown in its native currency; it is never counted as PLN.
 
-**Tracker** brings live prices, tickers, chart periods, transactions, savings and alert thresholds together. Use the gear for display settings and backups. Open **Charts** for portfolio history.
+**Tracker** shows live prices, transactions, account balances and alerts. Use **Record operation** to open the form for a trade, a saved manual account such as PPK, a cash movement or an EDO operation. **Accounts** jumps to the combined balances and strategy section. **Manage tickers** opens the symbol list and quote period in Settings. The gear also opens display settings and backups. Open **Charts** for portfolio history.
 
 **Live prices table** — price, % change, portfolio value, and P&L per ticker for the selected chart period (both % change and P&L move together when you change the period). Each symbol links to its Yahoo Finance page.
 **Force Refresh** — manually trigger a data fetch  
@@ -136,6 +142,18 @@ Market history uses historical closes and historical PLN exchange rates, with th
 | Night mode | Auto-dim to brightness 25 between configurable hours (e.g. 00:00 → 08:00, midnight wrap supported). Equal hours disable dimming. |
 | Holdings & Alerts | Quantity, average cost, unrealized P&L and editable alert thresholds on the original tracker page |
 
+## 2027 strategy
+
+In **Tracker → Accounts → 2027 Strategy**, activate the plan after verifying the 2026 exports. This adds the PLN Yahoo listings `ETFPZUW20M40.WA` and `ETFBS80TR.WA`, and keeps Toyota Bank visible as a legacy account. A build with a local `CYDTicker/portfolio_opening.h` can apply the 30 December reconciliation during activation. It checks the source holdings first, then adds a dated quantity and cost-basis checkpoint. The original trade rows, dates and Toyota/PPK history remain in their ledgers. The local opening file is ignored by Git.
+
+Use **Record operation → Cash movement** for funding and transfers. Record IKE/OKI funding separately from the ETF trades. Buys and sales from January 2027 debit or credit the matching XTB cash balance. IKE usage counts deposits and internal transfers into IKE against the 30,099 PLN 2027 limit. Withdrawals do not replenish that limit. All Volkswagen Bank cash is available. To fund a bond purchase from Toyota, choose Toyota as its source and EDO / OKI Pekao as its destination. Record the VW transfer and any fees separately. The January plan remains pending until corresponding operations are saved. PPK continues in its existing account and remains outside the 9,955 PLN monthly budget.
+
+An EDO purchase records its issue, date, nominal amount and first-year rate. Add the published rate for each new annual period. The gross valuation compounds the saved rates and prorates the current period by calendar days. With a missing rate, it holds the last supported valuation and flags the issue. For redemption, record the net proceeds for the selected purchase. The tracker estimates OKI averages from the tracked ETF quotes and EDO valuations against the 100,000 PLN combined and 25,000 PLN savings thresholds.
+
+Charts has a calendar-year selector, a monthly 2027 plan and actual funding table, and a Modified Dietz ROI for the selected positions and period. Dated capital changes are weighted by how long that money was invested. Transfers between positions cancel in the full portfolio. For an individual position, they represent capital entering or leaving that position. The ticker benchmark table continues to compare the same recorded buys and sales against S&P 500 and All-World. A full-page progress indicator locks chart controls during quote, position and benchmark loading. After a reload, the same browser tab resumes the unfinished load within five minutes. The device reuses matching history requests that are still pending. Errors unlock the page and can be retried. Historical opening cost corrections appear on their reconciliation date.
+
+After activation download **Strategy Backup** from the strategy card along with Transactions and Savings & PPK. After an erase, restore Transactions and Savings & PPK first, then import the strategy JSON. It includes the opening checkpoints and completed operations.
+
 ## Chart Periods
 
 Chart Period affects the % change figure, the sparkline, and the Period P&L shown in Live Prices / the device grid & footer. It does **not** affect real P&L (Holdings & Alerts), which always comes from your actual Transactions.
@@ -188,7 +206,7 @@ Standard Yahoo Finance format:
 | `/api/histprice` | GET | Closing price (PLN) for a ticker on/near a given date; params `lt` (symbol), `ld` (date) |
 | `/api/history-job` | GET | Poll an asynchronous history request using `id`. History/price requests initially return HTTP 202 with `job`; poll until HTTP 200 or an error. The browser handles this automatically |
 | `/portfolio` | GET | Interactive portfolio explorer: totals, comparisons, and individual positions |
-| `/api/portfolio-position` | GET | Position/benchmark history; params `kind` (`ticker`, `manual` or `benchmark`) and `name`. Returns `ok`, `start`, `weekly`, and `points`. Market points are `[timestamp, valuePLN, cumulativeGainPLN, priceAsOf, fxAsOf]`; manual points retain the first three fields. Source timestamps are Unix seconds, or `0` when inapplicable/unavailable; missing values are `null`. A failed request includes `error` with the symbol/FX pair and HTTP/JSON failure. |
+| `/api/portfolio-position` | GET | Position/benchmark history; params `kind` (`ticker`, `manual`, `strategy` or `benchmark`) and `name`. Returns `ok`, `start`, `weekly`, and `points`. Market points are `[timestamp, valuePLN, cumulativeGainPLN, priceAsOf, fxAsOf]`; manual points retain the first three fields. With an active strategy, non-benchmark points also carry net invested capital in the sixth field. Source timestamps are Unix seconds, or `0` when inapplicable/unavailable; missing values are `null`. A failed request includes `error` with the symbol/FX pair and HTTP/JSON failure. |
 | `/refresh` | GET | Triggers an immediate data fetch |
 | `/favicon.svg` | GET | Device favicon |
 

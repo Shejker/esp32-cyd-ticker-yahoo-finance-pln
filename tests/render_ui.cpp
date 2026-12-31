@@ -10,7 +10,7 @@ int main(int argc,char** argv) {
   if(argc>1&&std::strcmp(argv[1],"history")==0){
     server.sendContent(String("<!DOCTYPE html><html data-theme='")+(light?"light":"dark")+"'>");
     server.sendContent_P(PORTFOLIO_HEAD);
-    server.sendContent("</head><body><main>");
+    server.sendContent_P("</head><body>");
     server.sendContent_P(PORTFOLIO_HTML);
     server.sendContent("<script type='application/json' id='portfolio-config'>{\"positions\":[{\"name\":\"BTC-USD\",\"kind\":\"ticker\"},{\"name\":\"PPK\",\"kind\":\"manual\"},{\"name\":\"Toyota Bank\",\"kind\":\"manual\"}],\"cashFlows\":[[1767787200,10000]]}</script>");
     server.sendContent_P(REQUEST_SCRIPT);

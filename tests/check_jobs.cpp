@@ -4,6 +4,7 @@
 #include "../CYDTicker/investment_math.h"
 #include <cassert>
 #include <cstdio>
+struct HistoryStore { uint32_t sequence=1; uint32_t revision() const{return sequence;} } persistentStore;
 WebServer server;int historyMutex=0;constexpr int portMAX_DELAY=0;
 void xSemaphoreTake(int,int){}void xSemaphoreGive(int){}
 unsigned long clockMillis=100;unsigned long millis(){return clockMillis;}
@@ -17,9 +18,16 @@ String jobId(){JsonDocument doc;assert(!deserializeJson(doc,server.html));return
 int main(){
   historyAvailable=true;server.args={{"kind","ticker"},{"name","BTC-USD"}};handlePortfolioPosition();
   assert(server.status==202&&work==0);String first=jobId();
+  handlePortfolioPosition();assert(server.status==202&&jobId()==first&&work==0);
   server.args={{"id",first}};handleHistoryJob();assert(server.status==202&&work==0);
   enqueueHistory("PPK","manual");String second=jobId();enqueueHistory("Toyota Bank","manual");assert(server.status==503&&work==0);
-  assert(processHistoryJobOnce()&&work==1);server.args={{"id",first}};handleHistoryJob();assert(server.status==200&&server.html.find("points")!=std::string::npos);
+  enqueueHistory("BTC-USD","ticker");assert(server.status==202&&jobId()==first);
+  persistentStore.sequence++;
+  enqueueHistory("BTC-USD","ticker");assert(server.status==503);
+  persistentStore.sequence--;
+  assert(processHistoryJobOnce()&&work==1);
+  enqueueHistory("BTC-USD","ticker");assert(server.status==202&&jobId()==first);
+  server.args={{"id",first}};handleHistoryJob();assert(server.status==200&&server.html.find("points")!=std::string::npos);
   handleHistoryJob();assert(server.status==200); // Poll retry after a lost HTTP response.
   enqueueHistory("BTC-USD|2026-01-01","price");String price=jobId();assert(server.status==202);
   while(processHistoryJobOnce()){}
