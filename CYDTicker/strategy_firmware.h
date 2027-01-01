@@ -51,6 +51,27 @@ inline bool reservedStrategyAccount(const String& name) {
   return false;
 }
 
+struct JanuaryToyotaPlan {
+  int64_t opening = 0, edo = 0, vw = 0, fees = 0;
+};
+
+inline bool januaryToyotaPlan(JanuaryToyotaPlan& plan) {
+  const time_t closing = historyDayEnd(parseCalendarDate("2026-12-31"));
+  constexpr int64_t edoBudget = 2500000, feeBudget = 900;
+  for (int i = 0; i < manualCount; ++i) {
+    if (!legacyToyota(manualAssets[i].name)) continue;
+    const auto balance = manualBalanceAt(manualAssets[i], closing);
+    if (!balance.ts) return false;
+    plan.opening = balance.valuePLN.cents;
+    plan.fees = std::min(plan.opening, feeBudget);
+    const auto available = plan.opening - plan.fees;
+    plan.edo = std::min(available, edoBudget);
+    plan.vw = available - plan.edo;
+    return true;
+  }
+  return false;
+}
+
 inline bool bankBalancesValid(const Strategy::Book& book) {
   for (const auto& op : book.operations) {
     const auto cutoff = historyDayEnd(op.date);

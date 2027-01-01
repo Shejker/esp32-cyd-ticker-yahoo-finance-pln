@@ -111,13 +111,13 @@ int main() {
   // Net interest posted in 2026 can complete the archived bank history.
   auto& toyota = manualAssets[manualCount++];
   toyota.name = "Toyota Bank";
-  assert(appendManualEntry(toyota, {parseCalendarDate("2026-12-01"), 1000, 10, ManualLegacy}));
+  assert(appendManualEntry(toyota, {parseCalendarDate("2026-12-01"), 52000, 10, ManualLegacy}));
   assert(savePrefs());
   const auto archivedRevision = persistentStore.revision();
   const char* net = R"([{"type":"savings","date":"2026-12-31","name":"Toyota Bank","depositPLN":"0","interestPLN":"15.30"}])";
   auto settlement = request(net, archivedRevision, "test-archive-interest");
-  assert(settlement["ok"] && settlement["results"][0]["valueCents"] == 101530 && settlement["results"][0]["gainCents"] == 2530);
-  assert(toyota.historyCount == 1 && toyota.valuePLN.cents == 100000);
+  assert(settlement["ok"] && settlement["results"][0]["valueCents"] == 5201530 && settlement["results"][0]["gainCents"] == 2530);
+  assert(toyota.historyCount == 1 && toyota.valuePLN.cents == 5200000);
   assert(request(net, archivedRevision, "test-archive-interest", settlement["token"].as<const char*>())["status"] == "committed");
   assert(toyota.historyCount == 2 && toyota.history[1].kind == ManualSavings && strategyBook.operations.size() == 5);
   assert(request(net, archivedRevision + 1, "test-archive-duplicate")["changes"] == 0);
@@ -127,5 +127,10 @@ int main() {
   const char* archiveValuation = R"([{"type":"valuation","date":"2026-12-31","name":"Toyota Bank","valuePLN":"1200"}])";
   for (const char* disallowed : {postStrategy, archiveDeposit, archiveValuation})
     assert(!request(disallowed, archivedRevision + 1, "test-archive-rejected")["ok"] && server.status == 422);
+  JanuaryToyotaPlan toyotaPlan;
+  assert(januaryToyotaPlan(toyotaPlan) && toyotaPlan.opening == 5201530 && toyotaPlan.edo == 2500000
+    && toyotaPlan.vw == 2700630 && toyotaPlan.fees == 900);
+  assert(appendManualEntry(toyota, {parseCalendarDate("2027-01-02"), 51000, 25.30, ManualLegacy}));
+  assert(januaryToyotaPlan(toyotaPlan) && toyotaPlan.opening == 5201530 && toyotaPlan.vw == 2700630);
   puts("PASS: authenticated import, shared market/PPK/strategy ledger, previews, deduplication, planned/future exclusion, stale/expired tokens, rollback and reboot retries.");
 }

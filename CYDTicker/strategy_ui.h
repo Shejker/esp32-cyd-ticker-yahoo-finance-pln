@@ -16,6 +16,7 @@ static const char STRATEGY_HTML[] PROGMEM = R"HTML(
 <details><summary>Monthly plan and January transfers</summary>
 <div class="tbl-wrap"><table><thead><tr><th>Allocation</th><th>Monthly PLN</th></tr></thead><tbody id="strategy-plan"></tbody></table></div>
 <div class="tbl-wrap strategy-ledger"><table><caption>January transfers · Toyota Bank</caption><thead><tr><th>Destination</th><th>Planned PLN</th><th>Recorded PLN</th><th>Status</th></tr></thead><tbody id="strategy-january"></tbody></table></div>
+<p class="hint" id="strategy-january-note"></p>
 <p class="hint">PPK is outside the budget. Gold and Toyota Bank have no monthly allocation.</p>
 </details>
 <details id="strategy-entry"><summary>Record completed operation</summary>
@@ -100,10 +101,17 @@ function render(){
  table('balances',model.balances.filter(([i])=>i!==1||!legacyInSavings).map(([i,balance,gain])=>[model.accounts[i]+(i===1?' · Legacy':i===2?' · Fully available':''),pln(balance),pln(gain)]));
  table('plan',[...model.plan.map(([name,amount])=>[name,pln(amount)]),['Total new money',pln(model.plan.reduce((total,row)=>total+row[1],0))]]);
  const january=rows.filter(row=>date(row[0]).startsWith('2027-01')&&row[2]===1);
- table('january',[['EDO / OKI Pekao',2500000,r=>r[1]===5&&r[3]===6],['Volkswagen Bank',2699100,r=>r[1]===2&&r[3]===2],['Transfer fees',900,r=>r[1]===4]].map(([label,plan,match])=>{
-  const actual=january.filter(match).reduce((sum,r)=>sum+r[4],0);
-  return [label,pln(plan),pln(actual),actual===plan?'Completed':actual?'Amount differs':'Planned'];
+ const transferPlan=model.januaryToyota;
+ const destinations=[['EDO / OKI Pekao','edo',r=>r[1]===5&&r[3]===6],
+  ['Volkswagen Bank','vw',r=>r[1]===2&&r[3]===2],['Transfer fees','fees',r=>r[1]===4]];
+ table('january',destinations.map(([label,key,match])=>{
+  const actual=january.filter(match).reduce((sum,r)=>sum+r[4],0), planned=transferPlan?.[key];
+  const status=planned==null?'Awaiting opening balance':actual?(actual===planned?'Completed':'Amount differs'):planned?'Planned':'—';
+  return [label,planned==null?'—':pln(planned),pln(actual),status];
  }));
+ el('january-note').textContent=transferPlan?
+  'Based on the 2026 closing balance. Check transfer fees and confirm EDO availability within Pekao OKI before sending the reserved funds.':
+  'A dated 2026 Toyota closing balance is needed to calculate the transfer plan.';
  options('kind',model.kinds.map((_,i)=>i),model.kinds);
  const open=issues.filter(issue=>issue[1]>0);
  const issueLabel=buy=>'EDO'+String(buy[6]).padStart(4,'0')+' · '+date(buy[0]);

@@ -49,6 +49,14 @@ void handleStrategy() {
       JsonArray row = doc["balances"].add<JsonArray>();
       row.add(i); row.add(balance.value); row.add(balance.gain);
     }
+    JanuaryToyotaPlan toyota;
+    if (januaryToyotaPlan(toyota)) {
+      JsonObject plan = doc["januaryToyota"].to<JsonObject>();
+      plan["opening"] = toyota.opening;
+      plan["edo"] = toyota.edo;
+      plan["vw"] = toyota.vw;
+      plan["fees"] = toyota.fees;
+    }
     int64_t ikeDeposits = 0;
     for (size_t i = 0; i < strategyBook.operations.size(); ++i) {
       const auto& op = strategyBook.operations[i];
