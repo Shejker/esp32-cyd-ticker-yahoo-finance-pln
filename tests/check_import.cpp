@@ -108,5 +108,24 @@ int main() {
   assert(next["ok"] && savePrefs());
   assert(!request(changed, revision + 1, "test-preview-stale-1", next["token"].as<const char*>())["ok"] && server.status == 409);
   assert(tickerCount == 2 && manualAssets[0].historyCount == 2 && strategyBook.operations.size() == 5);
+  // Net interest posted in 2026 can complete the archived bank history.
+  auto& toyota = manualAssets[manualCount++];
+  toyota.name = "Toyota Bank";
+  assert(appendManualEntry(toyota, {parseCalendarDate("2026-12-01"), 1000, 10, ManualLegacy}));
+  assert(savePrefs());
+  const auto archivedRevision = persistentStore.revision();
+  const char* net = R"([{"type":"savings","date":"2026-12-31","name":"Toyota Bank","depositPLN":"0","interestPLN":"15.30"}])";
+  auto settlement = request(net, archivedRevision, "test-archive-interest");
+  assert(settlement["ok"] && settlement["results"][0]["valueCents"] == 101530 && settlement["results"][0]["gainCents"] == 2530);
+  assert(toyota.historyCount == 1 && toyota.valuePLN.cents == 100000);
+  assert(request(net, archivedRevision, "test-archive-interest", settlement["token"].as<const char*>())["status"] == "committed");
+  assert(toyota.historyCount == 2 && toyota.history[1].kind == ManualSavings && strategyBook.operations.size() == 5);
+  assert(request(net, archivedRevision + 1, "test-archive-duplicate")["changes"] == 0);
+
+  const char* postStrategy = R"([{"type":"savings","date":"2027-01-01","name":"Toyota Bank","depositPLN":"0","interestPLN":"1"}])";
+  const char* archiveDeposit = R"([{"type":"savings","date":"2026-12-31","name":"Toyota Bank","depositPLN":"100","interestPLN":"0"}])";
+  const char* archiveValuation = R"([{"type":"valuation","date":"2026-12-31","name":"Toyota Bank","valuePLN":"1200"}])";
+  for (const char* disallowed : {postStrategy, archiveDeposit, archiveValuation})
+    assert(!request(disallowed, archivedRevision + 1, "test-archive-rejected")["ok"] && server.status == 422);
   puts("PASS: authenticated import, shared market/PPK/strategy ledger, previews, deduplication, planned/future exclusion, stale/expired tokens, rollback and reboot retries.");
 }

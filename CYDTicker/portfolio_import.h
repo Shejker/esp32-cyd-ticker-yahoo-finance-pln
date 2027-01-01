@@ -202,7 +202,12 @@ bool market(JsonObjectConst row, time_t date, bool addTicker, JsonObject result,
 bool manualPosting(JsonObjectConst row, const String& type, time_t date, time_t cutoff, JsonObject result, String& error) {
   String name = row["name"].as<const char*>();
   name.trim();
-  if (name.isEmpty() || name.length() > 60 || legacyToyota(name) || reservedStrategyAccount(name)) return false;
+  if (name.isEmpty() || name.length() > 60 || reservedStrategyAccount(name)) return false;
+  const bool archived = legacyToyota(name);
+  if (archived && (type != "savings" || Strategy::calendarYear(date) >= Strategy::year)) {
+    error = "Only pre-strategy net interest can be added to archived Toyota history.";
+    return false;
+  }
   int index = 0;
   while (index < manualCount && manualAssets[index].name != name) ++index;
   if (type == "open_manual") {
@@ -244,6 +249,10 @@ bool manualPosting(JsonObjectConst row, const String& type, time_t date, time_t 
     posting.kind = ManualSavings;
     if (!fields(row, {"name", "depositPLN", "interestPLN"}) || !money(row, "depositPLN", posting.deposit)
         || !money(row, "interestPLN", posting.interest) || asset.ppk || posting.interest < 0) return false;
+    if (archived && (posting.deposit != 0 || posting.interest <= 0)) {
+      error = "Archived Toyota history requires positive net interest and zero deposit.";
+      return false;
+    }
   } else {
     if (!fields(row, {"name", "valuePLN"}) || !money(row, "valuePLN", posting.reported)) return false;
   }
@@ -254,9 +263,11 @@ bool manualPosting(JsonObjectConst row, const String& type, time_t date, time_t 
     if (!isSameLocalDay(entry.ts, date)) continue;
     const bool priorContribution = entry.kind == ManualContribution || entry.kind == ManualContributionValued;
     const bool newContribution = posting.kind == ManualContribution || posting.kind == ManualContributionValued;
-    if (entry.kind != posting.kind && !(priorContribution && newContribution)) continue;
     const int64_t valueChange = entry.valuePLN.cents - previous.valuePLN.cents;
     const int64_t gainChange = entry.gainPLN.cents - previous.gainPLN.cents;
+    if (archived && entry.kind == ManualLegacy && valueChange == gainChange
+        && gainChange == posting.interest.cents) return duplicate(result);
+    if (entry.kind != posting.kind && !(priorContribution && newContribution)) continue;
     switch (entry.kind) {
       case ManualSavings:
         if (gainChange == posting.interest.cents && valueChange - gainChange == posting.deposit.cents) return duplicate(result);
