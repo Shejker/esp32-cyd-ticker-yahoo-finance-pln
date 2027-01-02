@@ -314,13 +314,27 @@ bool strategyPosting(JsonObjectConst row, const String& type, time_t date, time_
     op.to = parseAccount(row["to"]);
   } else if (op.kind == Strategy::BondBuy) {
     Money amount;
-    if (!fields(row, {"from", "to", "amountPLN", "series", "rateBps"}) || !money(row, "amountPLN", amount)
+    if (!fields(row, {"from", "to", "amountPLN", "series", "rateBps", "maturity", "marginBps", "earlyFeePLN"}) || !money(row, "amountPLN", amount)
         || !row["series"].is<uint16_t>() || !row["rateBps"].is<uint16_t>()) return false;
     op.cents = amount.cents;
     op.from = parseAccount(row["from"]);
     op.to = parseAccount(row["to"]);
     op.series = row["series"].as<uint16_t>();
     op.rate = row["rateBps"].as<uint16_t>();
+    if (row["maturity"].is<JsonVariantConst>()) {
+      op.terms.maturity = parseCalendarDate(row["maturity"].as<const char*>());
+      if (!op.terms.maturity) return false;
+    }
+    if (row["marginBps"].is<JsonVariantConst>()) {
+      if (!row["marginBps"].is<uint16_t>() || row["marginBps"].as<uint16_t>() > 10000) return false;
+      op.terms.marginBps = row["marginBps"].as<int16_t>();
+    }
+    if (row["earlyFeePLN"].is<JsonVariantConst>()) {
+      Money fee;
+      if (!money(row, "earlyFeePLN", fee) || fee.cents < 0 || fee.cents > 10000) return false;
+      op.terms.earlyFeeCents = static_cast<int16_t>(fee.cents);
+    }
+    if (!Strategy::validBondTerms(op)) return false;
   } else {
     if (!row["purchaseId"].is<uint16_t>()) return false;
     op.link = row["purchaseId"].as<uint16_t>();
@@ -346,6 +360,12 @@ bool strategyPosting(JsonObjectConst row, const String& type, time_t date, time_
     if (isSameLocalDay(prior.date, op.date) && prior.kind == op.kind && prior.from == op.from && prior.to == op.to
         && prior.cents == op.cents && prior.link == op.link && prior.series == op.series
         && prior.rate == op.rate && prior.period == op.period) {
+      if ((op.terms.maturity && op.terms.maturity != prior.terms.maturity)
+          || (op.terms.marginBps >= 0 && op.terms.marginBps != prior.terms.marginBps)
+          || (op.terms.earlyFeeCents >= 0 && op.terms.earlyFeeCents != prior.terms.earlyFeeCents)) {
+        error = "This EDO purchase is already recorded with different issue terms.";
+        return false;
+      }
       result["id"] = i + 1;
       return duplicate(result);
     }

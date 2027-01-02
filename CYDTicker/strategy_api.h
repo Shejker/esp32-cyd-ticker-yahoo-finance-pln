@@ -67,7 +67,7 @@ void handleStrategy() {
         bool missing = false;
         const auto value = Strategy::bondValue(strategyBook.operations, i, cutoff, &missing);
         JsonArray bond = doc["bonds"].add<JsonArray>();
-        bond.add(i + 1); bond.add(value); bond.add(missing);
+        bond.add(i + 1); bond.add(value); bond.add(missing); bond.add(Strategy::bondMaturity(op));
       }
     }
     doc["ikeDeposits"] = ikeDeposits;
@@ -82,7 +82,8 @@ void handleStrategy() {
     }
     const auto edo = strategyBalanceAt(Strategy::OkiEDO, cutoff);
     doc["okiSavings"] = edo.value;
-    if (okiQuoted) doc["okiTrackedAssets"] = Money(okiMarketValue).cents + edo.value;
+    const auto cash = strategyBalanceAt(Strategy::OKI, cutoff);
+    if (okiQuoted) doc["okiTrackedAssets"] = Money(okiMarketValue).cents + edo.value + std::max<int64_t>(0, cash.value);
   }
   xSemaphoreGive(dataMutex);
   strategyJson(doc);
@@ -185,7 +186,7 @@ void handleStrategyAction() {
   if (!persistentStore.writable()) { sendMutationResult(false, "Storage is unavailable."); return; }
   const String payload = server.arg("payload");
   JsonDocument input;
-  if (payload.length() > 16384 || deserializeJson(input, payload.c_str(), payload.length(), DeserializationOption::NestingLimit(6))) {
+  if (payload.length() > 24576 || deserializeJson(input, payload.c_str(), payload.length(), DeserializationOption::NestingLimit(6))) {
     sendMutationResult(false, "Invalid operation."); return;
   }
   const time_t now = time(nullptr);
@@ -203,9 +204,16 @@ void handleStrategyAction() {
   } else if (strategyBook.active && action == "record") {
     Strategy::Operation op;
     JsonArray fields = input["operation"].as<JsonArray>();
-    if (fields.size() == 9) {
-      fields[0] = parseDateYMD(fields[0].as<String>());
-      if (readStrategyOperation(fields, op)) ok = recordStrategyOperation(op, historyDayEnd(now), message);
+    if (fields.size() == 9 || fields.size() == 10) {
+      const auto date = parseDateYMD(fields[0].as<String>());
+      auto terms = fields[9].as<JsonArray>();
+      const String maturityText = terms[0].as<const char*>();
+      const auto maturity = parseDateYMD(maturityText);
+      if (maturityText.isEmpty() || maturity) {
+        fields[0] = date;
+        if (!terms.isNull()) terms[0] = maturity;
+        if (readStrategyOperation(fields, op)) ok = recordStrategyOperation(op, historyDayEnd(now), message);
+      }
     }
   } else if (strategyBook.active && action == "undo") {
     if (input["id"].is<size_t>() && input["id"].as<size_t>() == strategyBook.operations.size() && !strategyBook.operations.empty()) {

@@ -17,13 +17,23 @@ inline void writePositionOpening(JsonArray row, const PositionOpening& opening) 
 inline void writeStrategyOperation(JsonArray row, const Strategy::Operation& op) {
   row.add(op.date); row.add(op.kind); row.add(op.from); row.add(op.to); row.add(op.cents);
   row.add(op.link); row.add(op.series); row.add(op.rate); row.add(op.period);
+  if (op.terms.recorded()) {
+    auto terms = row.add<JsonArray>();
+    terms.add(op.terms.maturity); terms.add(op.terms.marginBps); terms.add(op.terms.earlyFeeCents);
+  }
 }
 inline bool readStrategyOperation(JsonArrayConst row, Strategy::Operation& op) {
-  if (row.size() != 9 || !row[0].is<time_t>() || !row[1].is<uint8_t>() || !row[2].is<uint8_t>()
+  if ((row.size() != 9 && row.size() != 10) || !row[0].is<time_t>() || !row[1].is<uint8_t>() || !row[2].is<uint8_t>()
       || !row[3].is<uint8_t>() || !row[4].is<int64_t>() || !row[5].is<uint16_t>()
       || !row[6].is<uint16_t>() || !row[7].is<uint16_t>() || !row[8].is<uint8_t>()) return false;
   op = {row[0].as<time_t>(), row[4].as<int64_t>(), row[5].as<uint16_t>(), row[6].as<uint16_t>(), row[7].as<uint16_t>(),
     row[8].as<uint8_t>(), Strategy::Kind(row[1].as<uint8_t>()), Strategy::Account(row[2].as<uint8_t>()), Strategy::Account(row[3].as<uint8_t>())};
+  if (row.size() == 10) {
+    const auto terms = row[9].as<JsonArrayConst>();
+    if (op.kind != Strategy::BondBuy || terms.size() != 3 || !terms[0].is<time_t>()
+        || !terms[1].is<int16_t>() || !terms[2].is<int16_t>()) return false;
+    op.terms = {terms[0].as<time_t>(), terms[1].as<int16_t>(), terms[2].as<int16_t>()};
+  }
   return true;
 }
 inline bool readStrategyBook(JsonVariantConst input, Strategy::Book& book) {

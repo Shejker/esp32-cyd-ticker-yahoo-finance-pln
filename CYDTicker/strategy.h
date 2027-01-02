@@ -18,9 +18,14 @@ constexpr const char* kinds[] = {"Deposit", "Withdrawal", "Internal transfer", "
 struct Allocation { const char* name; Account account; const char* symbol; int64_t monthly; };
 constexpr Allocation plan[] = {{"WEBN · IKE", IKE, "WEBN.DE", 200660}, {"ANAV · IKE", IKE, "ANAV.DE", 50165},
   {"PZU WIG20 TR + mWIG40 TR · OKI", OKI, pzu, 150000}, {"BETA sWIG80TR · OKI", OKI, beta, 75000},
-  {"EDO · Pekao", EDO, "", 200000}, {"BTC · Trezor", Outside, "BTC-USD", 50000},
+  {"EDO · Pekao outside OKI", EDO, "", 200000}, {"BTC · Trezor", Outside, "BTC-USD", 50000},
   {"Volkswagen Bank", VW, "", 269675}};
 struct Reconciliation { const char* symbol; int count; double oldQty; double oldCost; float qty; int64_t cost; };
+struct BondTerms {
+  time_t maturity = 0; // Zero means derive the standard ten-year anniversary.
+  int16_t marginBps = -1, earlyFeeCents = -1; // Unknown in legacy records.
+  bool recorded() const { return maturity != 0 || marginBps != -1 || earlyFeeCents != -1; }
+};
 struct Operation {
   time_t date = 0;
   int64_t cents = 0;
@@ -30,6 +35,7 @@ struct Operation {
   uint8_t period = 0;
   Kind kind = Deposit;
   Account from = Outside, to = Outside;
+  BondTerms terms{};
 };
 struct Book {
   bool active = false;
@@ -60,6 +66,16 @@ inline time_t anniversary(time_t purchase, int years) {
   }
   return mktime(&date);
 }
+inline time_t bondMaturity(const Operation& buy) {
+  return buy.terms.maturity ? buy.terms.maturity : anniversary(buy.date, 10);
+}
+inline bool validBondTerms(const Operation& buy) {
+  const auto& terms = buy.terms;
+  return terms.marginBps >= -1 && terms.marginBps <= 10000
+    && terms.earlyFeeCents >= -1 && terms.earlyFeeCents <= 10000
+    && (!terms.maturity || (terms.maturity > anniversary(buy.date, 9)
+        && terms.maturity <= anniversary(buy.date, 10) + 7 * 86400));
+}
 inline int daysBetween(time_t a, time_t b) {
   tm first{}, last{}; localtime_r(&a, &first); localtime_r(&b, &last);
   first.tm_hour = last.tm_hour = 12; first.tm_min = last.tm_min = 0;
@@ -71,6 +87,7 @@ inline bool validOperation(const std::vector<Operation>& rows, size_t index) {
   const auto& op = rows[index];
   if (op.date <= 0 || calendarYear(op.date) < year || op.cents < 0 || op.cents > maxAmount
       || op.from >= AccountCount || op.to >= AccountCount || op.kind >= KindCount || op.from == op.to) return false;
+  if (op.kind != BondBuy && op.terms.recorded()) return false;
   if (op.kind < BondBuy && (op.series || op.rate || op.period || op.link)) return false;
   if (op.kind == Deposit || op.kind == Interest)
     return op.from == Outside && isCash(op.to) && op.cents > 0;
@@ -81,7 +98,7 @@ inline bool validOperation(const std::vector<Operation>& rows, size_t index) {
     tm date{}; localtime_r(&op.date, &date);
     const int issue = (date.tm_mon + 1) * 100 + (date.tm_year + 10) % 100;
     return isBond(op.to) && (op.from == Outside || isCash(op.from)) && op.cents > 0
-      && op.cents % 10000 == 0 && op.series == issue && op.rate <= 10000 && !op.link && !op.period;
+      && op.cents % 10000 == 0 && op.series == issue && op.rate <= 10000 && !op.link && !op.period && validBondTerms(op);
   }
   if (!op.link || op.link > index || op.series) return false;
   const auto& buy = rows[op.link - 1];
@@ -109,6 +126,7 @@ inline int64_t bondValue(const std::vector<Operation>& rows, size_t index, time_
     if (op.kind == BondRedeem) return 0;
     if (op.kind == BondRate) rates[op.period - 1] = op.rate;
   }
+  day = std::min(day, bondMaturity(buy));
   // Capitalize each completed annual period per 100 PLN bond, with rounding only on the resulting valuation.
   double perBond = 10000;
   for (int i = 0; i < 10; ++i) {

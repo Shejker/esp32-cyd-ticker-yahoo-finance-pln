@@ -277,14 +277,17 @@ function renderFunding(){
  actual.forEach(function(value,m){add(monthFmt.format(Date.UTC(config.strategyYear,m,1)),plan,value);});
  add('Annual total',12*plan,actual.reduce(function(a,b){return a+b;},0));
  var start=Date.UTC(config.strategyYear,0,1),until=Math.min(day(Date.now()/1000),Date.UTC(config.strategyYear,11,31));
- var tracked=positions.filter(function(p){return p.account===6||(p.account===4&&p.kind==='ticker');}),savings=tracked.find(function(p){return p.account===6;});
+ var tracked=positions.filter(function(p){return p.account===6||p.account===4;}),savings=tracked.find(function(p){return p.account===6;});
  var count=0,total=0,saved=0,complete=savings&&tracked.every(function(p){return p.data&&!p.error;});
  if(complete)for(var d=start;d<=until;d+=86400000){
-  var values=tracked.map(function(p){var point=at(p.data.points,d);return point?point[1]:0;});
+  var values=tracked.map(function(p){
+   var point=at(p.data.points,d),value=point?point[1]:0;
+   return p.account===4&&p.kind==='strategy'&&finite(value)?Math.max(0,value):value;
+  });
   if(values.some(function(value){return !finite(value);})) {complete=false;break;}
   total+=values.reduce(function(balance,value){return balance+value;},0);saved+=values[tracked.indexOf(savings)];count++;
  }
- el('oki-average').textContent='OKI estimated daily averages · '+(complete&&count?'tracked assets '+fmt(total/count)+' / '+fmt(config.okiThreshold/100)+' PLN, savings '+fmt(saved/count)+' / '+fmt(config.okiSavingsThreshold/100)+' PLN.':'awaiting valuations for '+config.strategyYear+'.')+' Uses saved EDO and sampled ETF values. Confirm tax eligibility and use institution valuations for tax reporting.';
+ el('oki-average').textContent='OKI estimated daily averages · '+(complete&&count?'tracked assets '+fmt(total/count)+' / '+fmt(config.okiThreshold/100)+' PLN, savings '+fmt(saved/count)+' / '+fmt(config.okiSavingsThreshold/100)+' PLN.':'awaiting valuations for '+config.strategyYear+'.')+' Uses EDO within OKI, recorded PLN cash and sampled ETF values. Use the statements from all your OKI providers for the statutory average and tax.';
 }
 function render(){
  if(loading)return;

@@ -32,6 +32,11 @@ static const char STRATEGY_HTML[] PROGMEM = R"HTML(
 </div>
 <div id="strategy-bond-fields" hidden>
 <label for="strategy-series">EDO issue (MMYY)</label><input class="inp" id="strategy-series" type="text" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" placeholder="0137">
+<div class="field-pair">
+<div><label for="strategy-margin">Inflation margin (pp, optional)</label><input class="inp" id="strategy-margin" type="number" step="0.01" min="0" max="100"></div>
+<div><label for="strategy-early-fee">Early redemption fee per bond (PLN, optional)</label><input class="inp" id="strategy-early-fee" type="number" step="0.01" min="0" max="100"></div>
+</div>
+<label for="strategy-maturity">Official maturity date (optional)</label><input class="inp" id="strategy-maturity" type="date">
 </div>
 <div id="strategy-bond-link" hidden><label for="strategy-lot">Purchase to update</label><select class="inp" id="strategy-lot"></select></div>
 <div id="strategy-period-group" hidden><label for="strategy-period">Interest period (2–10)</label><input class="inp" type="number" min="2" max="10" step="1" id="strategy-period"></div>
@@ -40,8 +45,8 @@ static const char STRATEGY_HTML[] PROGMEM = R"HTML(
 <button type="submit" id="strategy-submit">Save completed operation</button>
 </form></details>
 <details id="strategy-bonds" hidden><summary>EDO issues and accrued interest</summary>
-<div class="tbl-wrap strategy-ledger"><table><thead><tr><th>Issue / purchase</th><th>Account</th><th>First year</th><th>Principal PLN</th><th>Accrued PLN</th><th>Value PLN</th></tr></thead><tbody id="strategy-bond-rows"></tbody></table></div>
-<p class="hint">Estimated gross value from saved annual rates. Enter each new published rate when available. Record the net amount received on full redemption.</p>
+<div class="tbl-wrap strategy-ledger"><table><thead><tr><th>Issue / purchase</th><th>Account</th><th>First year</th><th>Margin / fee per bond</th><th>Maturity</th><th>Principal PLN</th><th>Accrued PLN</th><th>Value PLN</th></tr></thead><tbody id="strategy-bond-rows"></tbody></table></div>
+<p class="hint">Gross estimates use saved annual rates. Enter each published rate when available. For redemptions, enter the net proceeds from the statement, including any tax and fee. Dates marked estimated use the standard ten-year anniversary.</p>
 </details>
 <details id="strategy-history" hidden><summary>Completed operations</summary>
 <div class="tbl-wrap strategy-ledger"><table><thead><tr><th>Date</th><th>Operation</th><th>From</th><th>To</th><th>Amount / rate</th></tr></thead><tbody id="strategy-history-rows"></tbody></table></div>
@@ -60,6 +65,7 @@ const legacyInSavings=(JSON.parse(document.getElementById('tracker-config').text
 const money=new Intl.NumberFormat('pl-PL',{minimumFractionDigits:2,maximumFractionDigits:2});
 const warsaw=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Warsaw'});
 const pln=cents=>money.format(cents/100), date=stamp=>warsaw.format(stamp*1000);
+const accountLabel=i=>i===5?model.accounts[i]+' · outside OKI':model.accounts[i];
 let model,busy=false,retry;
 function table(id,rows){
  const body=el(id),head=body.closest('table').tHead.rows[0].cells;
@@ -74,7 +80,7 @@ function options(id,values,labels){const select=el(id),previous=select.value;
  if(values.some(value=>String(value)===previous))select.value=previous;
 }
 function show(id,input,visible,required){el(id).hidden=!visible;el(input).disabled=!visible;el(input).required=visible&&required;}
-function accountOptions(id,values){options(id,values,values.map(x=>model.accounts[x]));}
+function accountOptions(id,values){options(id,values,values.map(accountLabel));}
 function fields(){
  const kind=Number(el('kind').value), from=[[],cash,cash,[],cash,[0,...cash],[],[]][kind], to=[cash,[],cash,cash,[],bonds,[],[0,...cash]][kind];
  accountOptions('source',from);accountOptions('destination',to);
@@ -98,7 +104,7 @@ function render(){
  const rows=model.operations||[], issues=model.bonds||[];
  el('limits').textContent='IKE 2027 deposits: '+pln(model.ikeDeposits)+' / '+pln(model.ikeLimit)+' PLN. '+(model.ikeDeposits>model.ikeLimit?'Over by ':'Remaining ')+pln(Math.abs(model.ikeLimit-model.ikeDeposits))+' PLN.';
  el('oki').textContent='OKI current tracked assets: '+(model.okiTrackedAssets==null?'unavailable':pln(model.okiTrackedAssets)+' PLN')+' · Savings: '+pln(model.okiSavings)+' PLN. Annual-average thresholds: '+pln(model.okiThreshold)+' / '+pln(model.okiSavingsThreshold)+' PLN. See Charts for the estimated averages.';
- table('balances',model.balances.filter(([i])=>i!==1||!legacyInSavings).map(([i,balance,gain])=>[model.accounts[i]+(i===1?' · Legacy':i===2?' · Fully available':''),pln(balance),pln(gain)]));
+ table('balances',model.balances.filter(([i])=>i!==1||!legacyInSavings).map(([i,balance,gain])=>[accountLabel(i)+(i===1?' · Legacy':i===2?' · Fully available':''),pln(balance),pln(gain)]));
  table('plan',[...model.plan.map(([name,amount])=>[name,pln(amount)]),['Total new money',pln(model.plan.reduce((total,row)=>total+row[1],0))]]);
  const january=rows.filter(row=>date(row[0]).startsWith('2027-01')&&row[2]===1);
  const transferPlan=model.januaryToyota;
@@ -110,16 +116,23 @@ function render(){
   return [label,planned==null?'—':pln(planned),pln(actual),status];
  }));
  el('january-note').textContent=transferPlan?
-  'Based on the 2026 closing balance. Check transfer fees and confirm EDO availability within Pekao OKI before sending the reserved funds.':
+  'Based on the 2026 closing balance. Confirm availability for the one-time Pekao OKI purchase. The monthly EDO allocation goes to Pekao outside OKI.':
   'A dated 2026 Toyota closing balance is needed to calculate the transfer plan.';
  options('kind',model.kinds.map((_,i)=>i),model.kinds);
  const open=issues.filter(issue=>issue[1]>0);
  const issueLabel=buy=>'EDO'+String(buy[6]).padStart(4,'0')+' · '+date(buy[0]);
- options('lot',open.map(issue=>issue[0]),open.map(issue=>issueLabel(rows[issue[0]-1])+' · '+model.accounts[rows[issue[0]-1][3]]));
+ options('lot',open.map(issue=>issue[0]),open.map(issue=>issueLabel(rows[issue[0]-1])+' · '+accountLabel(rows[issue[0]-1][3])));
  el('bonds').hidden=!issues.length;
- table('bond-rows',issues.map(([id,value,missing])=>{const buy=rows[id-1];return [issueLabel(buy),model.accounts[buy[3]],pln(buy[7])+'%',pln(buy[4]),value?pln(value-buy[4]):'—',value?pln(value)+(missing?' · Rate missing':''):'Redeemed'];}));
+ table('bond-rows',issues.map(([id,value,missing,maturity])=>{
+  const buy=rows[id-1], terms=buy[9]||[0,-1,-1];
+  const margin=terms[1]<0?'—':pln(terms[1])+' pp';
+  const fee=terms[2]<0?'—':pln(terms[2])+' PLN';
+  const end=maturity?date(maturity)+(terms[0]?'':' · estimated'):'—';
+  return [issueLabel(buy),accountLabel(buy[3]),pln(buy[7])+'%',margin+' / '+fee,end,pln(buy[4]),
+   value?pln(value-buy[4]):'—',value?pln(value)+(missing?' · Rate missing':''):'Redeemed'];
+ }));
  el('history').hidden=!rows.length;el('undo').disabled=!model.writable;
- table('history-rows',rows.slice().reverse().map(row=>[date(row[0]),model.kinds[row[1]],model.accounts[row[2]],model.accounts[row[3]],row[1]===6?pln(row[7])+'%':pln(row[4])]));
+ table('history-rows',rows.slice().reverse().map(row=>[date(row[0]),model.kinds[row[1]],accountLabel(row[2]),accountLabel(row[3]),row[1]===6?pln(row[7])+'%':pln(row[4])]));
  el('date').max=model.today;el('date').value=model.today;
  fields();
 }
@@ -171,9 +184,15 @@ el('date').onchange=()=>{
 el('form').onsubmit=event=>{
  event.preventDefault();const kind=Number(el('kind').value), linked=kind>=6?Number(el('lot').value):0;
  const from=linked?model.operations[linked-1][3]:Number(el('source').value);
- save({action:'record',operation:[el('date').value,kind,from,Number(el('destination').value),
+ const operation=[el('date').value,kind,from,Number(el('destination').value),
   kind===6?0:Math.round(el('amount').valueAsNumber*100),linked,kind===5?Number(el('series').value):0,
-  kind===5||kind===6?Math.round(el('rate').valueAsNumber*100):0,kind===6?Number(el('period').value):0]});
+  kind===5||kind===6?Math.round(el('rate').valueAsNumber*100):0,kind===6?Number(el('period').value):0];
+ if(kind===5){
+  const optional=id=>el(id).value===''?-1:Math.round(el(id).valueAsNumber*100);
+  const maturity=el('maturity').value, margin=optional('margin'), fee=optional('early-fee');
+  if(maturity||margin>=0||fee>=0)operation.push([maturity,margin,fee]);
+ }
+ save({action:'record',operation});
 };
 load();
 })();
